@@ -1,0 +1,606 @@
+/* app.js — 수상 관리 화면 */
+(function () {
+  'use strict';
+
+  const CFG = window.APP_CONFIG || {};
+  const $ = (s, r = document) => r.querySelector(s);
+  const $$ = (s, r = document) => Array.from(r.querySelectorAll(s));
+  const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+
+  const store = {
+    get(k) { try { return JSON.parse(localStorage.getItem(k)); } catch (e) { return null; } },
+    set(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); } catch (e) { /* 저장 못 해도 동작 */ } },
+    del(k) { try { localStorage.removeItem(k); } catch (e) { /* 무시 */ } },
+  };
+
+  const state = {
+    session: store.get('award.session'), // {token, role, name}
+    awards: [],
+    batches: [],
+    ledgers: {}, // batchId → rows
+    templates: {}, // awardId:kind:updated → ArrayBuffer
+    print: { batchId: '', award: '', grade: '', cls: '', q: '', selected: new Set() },
+    teachers: [],
+  };
+
+  /* ───────────── 서버 ───────────── */
+
+  async function api(action, payload = {}) {
+    let res;
+    try {
+      // 본문을 글자로만 보내면 브라우저가 사전 확인(CORS preflight)을 하지 않는다
+      res = await fetch(CFG.API_URL, {
+        method: 'POST',
+        body: JSON.stringify({ action, token: state.session && state.session.token, ...payload }),
+      });
+    } catch (e) {
+      throw new Error('서버에 연결하지 못했습니다. 인터넷 연결을 확인해 주세요.');
+    }
+    let data;
+    try { data = await res.json(); } catch (e) { throw new Error('서버 응답을 읽지 못했습니다.'); }
+    if (!data.ok) {
+      if (/로그인/.test(data.error || '') && action !== 'login') logout();
+      throw new Error(data.error || '알 수 없는 오류');
+    }
+    return data.data;
+  }
+
+  async function busy(text, fn) {
+    $('#busyText').textContent = text;
+    $('#busy').hidden = false;
+    try { return await fn(); } finally { $('#busy').hidden = true; }
+  }
+
+  let toastTimer;
+  function toast(msg, bad) {
+    const t = $('#toast');
+    t.textContent = msg;
+    t.classList.toggle('bad', !!bad);
+    t.classList.add('show');
+    clearTimeout(toastTimer);
+    toastTimer = setTimeout(() => t.classList.remove('show'), bad ? 5000 : 2800);
+  }
+
+  async function run(text, fn) {
+    try { return await busy(text, fn); } catch (e) { toast(e.message, true); return undefined; }
+  }
+
+  /* ───────────── 로그인 ───────────── */
+
+  function showView(id) {
+    ['loginView', 'setupView', 'mainView'].forEach((v) => { $('#' + v).hidden = v !== id; });
+  }
+
+  let loginMode = 'teacher';
+  function initLogin() {
+    $$('.seg button').forEach((b) => b.addEventListener('click', () => {
+      loginMode = b.dataset.mode;
+      $$('.seg button').forEach((x) => x.classList.toggle('on', x === b));
+      $$('#loginForm [data-for]').forEach((d) => { d.hidden = d.dataset.for !== loginMode; });
+      $('#loginError').textContent = '';
+    }));
+    $('#loginForm').addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const f = e.target;
+      const payload = loginMode === 'admin'
+        ? { mode: 'admin', pin: f.elements.pin.value.trim() }
+        : { mode: 'teacher', name: f.elements.name.value.trim(), last4: f.elements.last4.value.trim() };
+      $('#loginError').textContent = '';
+      try {
+        const s = await busy('확인하는 중…', () => api('login', payload));
+        state.session = s;
+        store.set('award.session', s);
+        f.reset();
+        await enter();
+      } catch (err) {
+        $('#loginError').textContent = err.message;
+      }
+    });
+    $('#logoutBtn').addEventListener('click', logout);
+  }
+
+  function logout() {
+    state.session = null;
+    store.del('award.session');
+    state.ledgers = {};
+    state.templates = {};
+    $('#who').hidden = true;
+    showView('loginView');
+  }
+
+  async function enter() {
+    const data = await busy('불러오는 중…', () => api('bootstrap'));
+    state.awards = data.awards;
+    state.batches = data.batches;
+    const isAdmin = state.session.role === 'admin';
+    $('#whoName').textContent = isAdmin ? '관리자' : state.session.name + ' 선생님';
+    $('#who').hidden = false;
+    $$('[data-admin]').forEach((el) => { el.hidden = !isAdmin; });
+    showView('mainView');
+    selectTab('print');
+  }
+
+  /* ───────────── 탭 ───────────── */
+
+  function initTabs() {
+    $$('#tabs button').forEach((b) => b.addEventListener('click', () => !b.disabled && selectTab(b.dataset.tab)));
+  }
+
+  function selectTab(tab) {
+    $$('#tabs button').forEach((b) => b.classList.toggle('on', b.dataset.tab === tab));
+    $$('[data-panel]').forEach((p) => { p.hidden = p.dataset.panel !== tab; });
+    if (tab === 'print') renderPrint();
+    if (tab === 'ledger') renderBatches();
+    if (tab === 'awards') renderAwards();
+    if (tab === 'teachers') loadTeachers();
+  }
+
+  /* ───────────── 상장 출력 ───────────── */
+
+  const awardByName = (name) => state.awards.find((a) => a.name === name);
+
+  function initPrint() {
+    $('#batchSelect').addEventListener('change', (e) => {
+      state.print.batchId = e.target.value;
+      state.print.award = '';
+      state.print.selected.clear();
+      renderPrint();
+    });
+    $('#gradeFilter').addEventListener('change', (e) => { state.print.grade = e.target.value; state.print.cls = ''; drawPrintRows(); });
+    $('#classFilter').addEventListener('change', (e) => { state.print.cls = e.target.value; drawPrintRows(); });
+    $('#nameFilter').addEventListener('input', (e) => { state.print.q = e.target.value.trim(); drawPrintRows(); });
+    $('#checkAll').addEventListener('change', (e) => {
+      const rows = visibleRows();
+      rows.forEach((r) => (e.target.checked ? state.print.selected.add(r.상장번호) : state.print.selected.delete(r.상장번호)));
+      drawPrintRows();
+    });
+    $('#printRows').addEventListener('change', (e) => {
+      if (!e.target.matches('input[type=checkbox]')) return;
+      const no = e.target.dataset.no;
+      if (e.target.checked) state.print.selected.add(no); else state.print.selected.delete(no);
+      updatePrintBar();
+    });
+    $('#printBtn').addEventListener('click', printCertificates);
+  }
+
+  async function renderPrint() {
+    const sel = $('#batchSelect');
+    if (!state.batches.length) {
+      sel.innerHTML = '<option value="">(없음)</option>';
+      $('#awardChips').innerHTML = '';
+      showPrintEmpty(state.session.role === 'admin'
+        ? '아직 올린 수상대장이 없습니다. [수상대장 올리기]에서 나이스 엑셀을 올려 주세요.'
+        : '아직 출력할 수상대장이 없습니다. 수상 담당자가 올리면 여기에 나타납니다.');
+      return;
+    }
+    if (!state.batches.some((b) => b.id === state.print.batchId)) state.print.batchId = state.batches[0].id;
+    sel.innerHTML = state.batches.map((b) => `<option value="${esc(b.id)}">${esc(b.name)} (${b.count}명)</option>`).join('');
+    sel.value = state.print.batchId;
+
+    const id = state.print.batchId;
+    if (!state.ledgers[id]) {
+      const rows = await run('수상대장을 불러오는 중…', () => api('getLedger', { batchId: id }));
+      if (!rows) return;
+      rows.forEach((r) => { r.학년 = Number(r.학년) || r.학년; r.반 = Number(r.반) || r.반; r.번호 = Number(r.번호) || r.번호; });
+      rows.sort((a, b) => a.학년 - b.학년 || a.반 - b.반 || a.번호 - b.번호);
+      state.ledgers[id] = rows;
+    }
+    const rows = state.ledgers[id];
+
+    // 상별 개수
+    const counts = new Map();
+    rows.forEach((r) => { const n = NEIS.baseAwardName(r.수상명); counts.set(n, (counts.get(n) || 0) + 1); });
+    if (!counts.has(state.print.award)) state.print.award = counts.keys().next().value || '';
+    $('#awardChips').innerHTML = Array.from(counts).map(([name, n]) => {
+      const a = awardByName(name);
+      const missing = !a || !a.certFile;
+      return `<button type="button" class="chip${name === state.print.award ? ' on' : ''}" data-award="${esc(name)}">
+        ${esc(name)} <b>${n}</b>${missing ? '<span class="nofile">양식 없음</span>' : ''}</button>`;
+    }).join('');
+    $$('#awardChips .chip').forEach((c) => c.addEventListener('click', () => {
+      state.print.award = c.dataset.award;
+      state.print.selected.clear();
+      $$('#awardChips .chip').forEach((x) => x.classList.toggle('on', x === c));
+      fillGradeClass();
+      drawPrintRows();
+    }));
+    fillGradeClass();
+    drawPrintRows();
+  }
+
+  function rowsOfAward() {
+    const rows = state.ledgers[state.print.batchId] || [];
+    return rows.filter((r) => NEIS.baseAwardName(r.수상명) === state.print.award);
+  }
+
+  function fillGradeClass() {
+    const rows = rowsOfAward();
+    const grades = [...new Set(rows.map((r) => r.학년))].sort((a, b) => a - b);
+    if (!grades.map(String).includes(state.print.grade)) state.print.grade = '';
+    $('#gradeFilter').innerHTML = '<option value="">전체</option>' + grades.map((g) => `<option value="${g}">${g}학년</option>`).join('');
+    $('#gradeFilter').value = state.print.grade;
+    fillClasses();
+  }
+
+  function fillClasses() {
+    const rows = rowsOfAward().filter((r) => !state.print.grade || String(r.학년) === state.print.grade);
+    const classes = [...new Set(rows.map((r) => r.반))].sort((a, b) => a - b);
+    if (!classes.map(String).includes(state.print.cls)) state.print.cls = '';
+    $('#classFilter').innerHTML = '<option value="">전체</option>' + classes.map((c) => `<option value="${c}">${c}반</option>`).join('');
+    $('#classFilter').value = state.print.cls;
+  }
+
+  function visibleRows() {
+    const p = state.print;
+    return rowsOfAward().filter((r) => (!p.grade || String(r.학년) === p.grade)
+      && (!p.cls || String(r.반) === p.cls)
+      && (!p.q || String(r.성명).includes(p.q)));
+  }
+
+  function showPrintEmpty(msg) {
+    $('#printEmpty').textContent = msg;
+    $('#printEmpty').hidden = false;
+    $('#printTableWrap').hidden = true;
+    $('#printBar').hidden = true;
+  }
+
+  function drawPrintRows() {
+    fillClasses();
+    const rows = visibleRows();
+    if (!rows.length) { showPrintEmpty('조건에 맞는 학생이 없습니다.'); return; }
+    $('#printEmpty').hidden = true;
+    $('#printTableWrap').hidden = false;
+    $('#printBar').hidden = false;
+    const sel = state.print.selected;
+    $('#printRows').innerHTML = rows.map((r) => `<tr>
+      <td class="check"><input type="checkbox" data-no="${esc(r.상장번호)}" ${sel.has(r.상장번호) ? 'checked' : ''} aria-label="${esc(r.성명)} 고르기"></td>
+      <td class="num">${esc(NEIS.studentNo(r))}</td><td>${esc(r.성명)}</td><td>${esc(r.수상명)}</td>
+      <td class="num hide-sm">${esc(r.상장번호)}</td><td class="num hide-sm">${esc(r.수상일자)}</td></tr>`).join('');
+    $('#checkAll').checked = rows.every((r) => sel.has(r.상장번호));
+    updatePrintBar();
+  }
+
+  function selectedRows() {
+    return rowsOfAward().filter((r) => state.print.selected.has(r.상장번호));
+  }
+
+  function updatePrintBar() {
+    const n = selectedRows().length;
+    $('#printCount').textContent = n ? `${state.print.award} ${n}명 골랐습니다` : '출력할 학생을 고르세요';
+    $('#printBtn').disabled = !n;
+    const rows = visibleRows();
+    $('#checkAll').checked = rows.length > 0 && rows.every((r) => state.print.selected.has(r.상장번호));
+  }
+
+  async function loadTemplate(award, kind) {
+    const key = `${award.id}:${kind}:${award.updated}`;
+    if (!state.templates[key]) {
+      const t = await api('getTemplate', { awardId: award.id, kind });
+      state.templates[key] = base64ToBytes(t.base64);
+    }
+    return state.templates[key];
+  }
+
+  async function printCertificates() {
+    const rows = selectedRows();
+    const award = awardByName(state.print.award);
+    if (!award || !award.certFile) {
+      toast(`'${state.print.award}' 상장 양식이 등록되지 않았습니다. 관리자에게 문의해 주세요.`, true);
+      return;
+    }
+    await run(`상장 ${rows.length}장을 만드는 중…`, async () => {
+      const tpl = await loadTemplate(award, 'cert');
+      const blob = await HWPX.build(tpl, rows.map(NEIS.certificateValues));
+      const p = state.print;
+      const scope = p.cls ? `${p.grade}-${p.cls}` : p.grade ? `${p.grade}학년` : '';
+      download(blob, `상장_${award.name}${scope ? '_' + scope : ''}_${rows.length}명.hwpx`);
+      toast('내려받았습니다. 한글에서 열어 인쇄하세요.');
+    });
+  }
+
+  function download(blob, name) {
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = name;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 5000);
+  }
+
+  function base64ToBytes(b64) {
+    const bin = atob(b64);
+    const out = new Uint8Array(bin.length);
+    for (let i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i);
+    return out;
+  }
+
+  function bytesToBase64(bytes) {
+    let bin = '';
+    const chunk = 0x8000;
+    for (let i = 0; i < bytes.length; i += chunk) bin += String.fromCharCode.apply(null, bytes.subarray(i, i + chunk));
+    return btoa(bin);
+  }
+
+  /* ───────────── 수상대장 올리기 ───────────── */
+
+  let pendingLedger = null;
+
+  function initLedger() {
+    const drop = $('#ledgerDrop');
+    $('#ledgerFile').addEventListener('change', (e) => e.target.files[0] && readLedger(e.target.files[0]));
+    ['dragenter', 'dragover'].forEach((t) => drop.addEventListener(t, (e) => { e.preventDefault(); drop.classList.add('over'); }));
+    ['dragleave', 'drop'].forEach((t) => drop.addEventListener(t, (e) => { e.preventDefault(); drop.classList.remove('over'); }));
+    drop.addEventListener('drop', (e) => e.dataTransfer.files[0] && readLedger(e.dataTransfer.files[0]));
+    $('#ledgerUploadBtn').addEventListener('click', uploadLedger);
+    $('#batchRows').addEventListener('click', async (e) => {
+      const b = e.target.closest('[data-del-batch]');
+      if (!b) return;
+      const batch = state.batches.find((x) => x.id === b.dataset.delBatch);
+      if (!confirm(`'${batch.name}' 회차(${batch.count}명)를 지울까요? 이 회차의 상장은 더 이상 출력할 수 없습니다.`)) return;
+      const batches = await run('지우는 중…', () => api('deleteBatch', { id: batch.id }));
+      if (batches) { state.batches = batches; delete state.ledgers[batch.id]; renderBatches(); toast('지웠습니다.'); }
+    });
+  }
+
+  async function readLedger(file) {
+    try {
+      const rows = NEIS.parseLedger(await file.arrayBuffer());
+      pendingLedger = rows;
+      const groups = new Map();
+      rows.forEach((r) => {
+        const k = NEIS.baseAwardName(r.수상명);
+        const g = groups.get(k) || { n: 0, dates: new Set() };
+        g.n++; g.dates.add(r.수상일자);
+        groups.set(k, g);
+      });
+      $('#ledgerSummary').innerHTML = '<thead><tr><th>상</th><th>인원</th><th>수상일자</th><th>양식</th></tr></thead><tbody>'
+        + Array.from(groups).map(([name, g]) => {
+          const a = awardByName(name);
+          const status = !a ? '<span class="error">상 목록에 없음</span>' : a.certFile ? '있음' : '<span class="error">없음</span>';
+          return `<tr><td>${esc(name)}</td><td class="num">${g.n}</td><td>${esc([...g.dates].join(', '))}</td><td>${status}</td></tr>`;
+        }).join('') + '</tbody>';
+      const notDone = rows.filter((r) => r.결재상태 && !/완료|승인/.test(r.결재상태)).length;
+      const missing = Array.from(groups.keys()).filter((n) => !awardByName(n));
+      const warns = [];
+      if (missing.length) warns.push(`상 목록에 없는 상: ${missing.join(', ')} — [상 관리]에서 같은 이름으로 추가하면 출력할 수 있습니다.`);
+      if (notDone) warns.push(`결재가 끝나지 않은 줄이 ${notDone}개 있습니다.`);
+      $('#ledgerWarn').textContent = warns.join(' ');
+      const firstDate = rows[0].수상일자 || '';
+      const names = Array.from(groups.keys());
+      $('#batchName').value = `${firstDate} ${names[0]}${names.length > 1 ? ' 외 ' + (names.length - 1) : ''}`.trim();
+      $('#ledgerPreview').hidden = false;
+    } catch (e) {
+      pendingLedger = null;
+      $('#ledgerPreview').hidden = true;
+      toast(e.message, true);
+    } finally {
+      $('#ledgerFile').value = '';
+    }
+  }
+
+  async function uploadLedger() {
+    if (!pendingLedger) return;
+    const res = await run(`${pendingLedger.length}명을 올리는 중…`, () => api('uploadLedger', { name: $('#batchName').value, rows: pendingLedger }));
+    if (!res) return;
+    state.batches = res.batches;
+    pendingLedger = null;
+    $('#ledgerPreview').hidden = true;
+    renderBatches();
+    toast(res.skipped ? `${res.added}명 올림, 이미 있던 ${res.skipped}명은 건너뜀` : `${res.added}명을 올렸습니다.`);
+    if (res.batchId) state.print.batchId = res.batchId;
+  }
+
+  function renderBatches() {
+    $('#batchRows').innerHTML = state.batches.length
+      ? state.batches.map((b) => `<tr><td>${esc(b.name)}</td><td class="num">${b.count}</td><td class="muted">${esc(b.uploaded)}</td>
+        <td><button class="btn small danger" type="button" data-del-batch="${esc(b.id)}">지우기</button></td></tr>`).join('')
+      : '<tr><td colspan="4" class="muted">아직 없습니다.</td></tr>';
+  }
+
+  /* ───────────── 상 관리 ───────────── */
+
+  let editingAward = null;
+  let templateTarget = null; // {awardId, kind}
+
+  function initAwards() {
+    $('#newAwardBtn').addEventListener('click', () => openAward(null));
+    $('#awardCancel').addEventListener('click', () => $('#awardDialog').close());
+    $('#awardForm').addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const f = e.target;
+      const award = {
+        id: editingAward && editingAward.id,
+        name: f.elements.name.value.trim(), type: f.type.value, purpose: f.purpose.value.trim(),
+        order: Number(f.order.value) || 0, active: f.active.checked,
+      };
+      try {
+        state.awards = await busy('저장하는 중…', () => api('saveAward', { award }));
+        $('#awardDialog').close();
+        renderAwards();
+        toast('저장했습니다.');
+      } catch (err) {
+        $('#awardError').textContent = err.message;
+      }
+    });
+
+    $('#awardList').addEventListener('click', async (e) => {
+      const b = e.target.closest('button[data-act]');
+      if (!b) return;
+      const award = state.awards.find((a) => a.id === b.dataset.id);
+      const kind = b.dataset.kind;
+      switch (b.dataset.act) {
+        case 'edit': openAward(award); break;
+        case 'delete':
+          if (!confirm(`'${award.name}'을(를) 지울까요? 등록한 양식도 함께 지워집니다.`)) return;
+          await saveAwards('지우는 중…', () => api('deleteAward', { id: award.id }), '지웠습니다.');
+          break;
+        case 'upload':
+          templateTarget = { awardId: award.id, kind };
+          $('#templateFile').click();
+          break;
+        case 'download': {
+          const bytes = await run('내려받는 중…', () => loadTemplate(award, kind));
+          if (bytes) download(new Blob([bytes], { type: 'application/hwp+zip' }), `${award.name}_${kind === 'cert' ? '상장' : '추천서'}양식.hwpx`);
+          break;
+        }
+        case 'test': testCertificate(award); break;
+        case 'remove':
+          if (!confirm('이 양식을 뺄까요?')) return;
+          await saveAwards('빼는 중…', () => api('removeTemplate', { awardId: award.id, kind }), '양식을 뺐습니다.');
+          break;
+        default:
+      }
+    });
+
+    $('#templateFile').addEventListener('change', async (e) => {
+      const file = e.target.files[0];
+      e.target.value = '';
+      if (!file || !templateTarget) return;
+      try {
+        const bytes = new Uint8Array(await file.arrayBuffer());
+        const fields = await HWPX.listFields(bytes);
+        const known = templateTarget.kind === 'cert' ? NEIS.CERT_FIELDS : ['학번', '성명', '생년월일', '추천내용', '작성일', '추천교사', '학년', '반', '번호', '수상명'];
+        const unknown = fields.filter((f) => !known.includes(f));
+        let msg = fields.length ? `찾은 칸: ${fields.join(', ')}` : '양식에서 {{칸}}을 하나도 찾지 못했습니다.';
+        if (unknown.length) msg += `\n\n알 수 없는 칸: ${unknown.join(', ')} (그대로 인쇄됩니다)`;
+        if (!confirm(msg + '\n\n이 양식을 올릴까요?')) return;
+        await saveAwards('양식을 올리는 중…', () => api('uploadTemplate', {
+          awardId: templateTarget.awardId, kind: templateTarget.kind, fileName: file.name, base64: bytesToBase64(bytes),
+        }), '양식을 올렸습니다.');
+      } catch (err) {
+        toast(err.message, true);
+      }
+    });
+  }
+
+  async function saveAwards(text, fn, done) {
+    const awards = await run(text, fn);
+    if (awards) { state.awards = awards; renderAwards(); toast(done); }
+  }
+
+  function openAward(award) {
+    editingAward = award;
+    const f = $('#awardForm');
+    f.reset();
+    $('#awardError').textContent = '';
+    $('#awardDialogTitle').textContent = award ? '상 고치기' : '상 추가';
+    if (award) {
+      f.elements.name.value = award.name;
+      f.type.value = award.type;
+      f.purpose.value = award.purpose || '';
+      f.order.value = award.order || 0;
+      f.active.checked = award.active;
+    } else {
+      f.order.value = (state.awards.reduce((m, a) => Math.max(m, a.order || 0), 0) + 1);
+    }
+    $('#awardDialog').showModal();
+  }
+
+  function templateRow(award, kind, label) {
+    const file = kind === 'cert' ? award.certFile : award.recFile;
+    return `<div class="tpl-row"><span class="label">${label}</span>
+      ${file ? `<span class="file">${esc(file)}</span>` : '<span class="file none">없음</span>'}
+      <button class="btn small" type="button" data-act="upload" data-kind="${kind}" data-id="${esc(award.id)}">${file ? '바꾸기' : '올리기'}</button>
+      ${file ? `<button class="btn small ghost" type="button" data-act="download" data-kind="${kind}" data-id="${esc(award.id)}">내려받기</button>
+        ${kind === 'cert' ? `<button class="btn small ghost" type="button" data-act="test" data-id="${esc(award.id)}">견본 출력</button>` : ''}
+        <button class="btn small ghost danger" type="button" data-act="remove" data-kind="${kind}" data-id="${esc(award.id)}">빼기</button>` : ''}
+    </div>`;
+  }
+
+  function renderAwards() {
+    if (!state.awards.length) {
+      $('#awardList').innerHTML = '<div class="empty">아직 등록한 상이 없습니다. [상 추가]를 눌러 시작하세요.</div>';
+      return;
+    }
+    $('#awardList').innerHTML = state.awards.map((a) => `<div class="award${a.active ? '' : ' off'}">
+      <div><span class="award-name">${esc(a.name)}</span><span class="badge">${esc(a.type)}</span>${a.active ? '' : '<span class="badge gray">사용 안 함</span>'}
+        ${a.purpose ? `<div class="muted small">${esc(a.purpose)}</div>` : ''}</div>
+      <div class="award-actions">
+        <button class="btn small" type="button" data-act="edit" data-id="${esc(a.id)}">고치기</button>
+        <button class="btn small danger" type="button" data-act="delete" data-id="${esc(a.id)}">지우기</button>
+      </div>
+      ${templateRow(a, 'cert', '상장')}
+      ${a.type === '추천형' ? templateRow(a, 'rec', '추천서') : ''}
+    </div>`).join('');
+  }
+
+  /** 가짜 학생 두 명으로 견본을 만들어 양식이 제대로 채워지는지 확인 */
+  async function testCertificate(award) {
+    await run('견본을 만드는 중…', async () => {
+      const tpl = await loadTemplate(award, 'cert');
+      const sample = [
+        { 학년: 1, 반: 2, 번호: 3, 성명: '홍길동', 수상명: award.name, 상장번호: '제0000-0001호', 수상일자: '2026.07.16.' },
+        { 학년: 3, 반: 9, 번호: 17, 성명: '김견본', 수상명: award.name + '(긴 과목 이름 예시, 둘째 과목, 셋째 과목)', 상장번호: '제0000-0002호', 수상일자: '2026.12.24.' },
+      ];
+      download(await HWPX.build(tpl, sample.map(NEIS.certificateValues)), `견본_${award.name}.hwpx`);
+    });
+  }
+
+  /* ───────────── 교사 명단 ───────────── */
+
+  function initTeachers() {
+    $('#teacherSaveBtn').addEventListener('click', async () => {
+      $('#teacherError').textContent = '';
+      const lines = $('#teacherInput').value.split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
+      const teachers = [];
+      const bad = [];
+      lines.forEach((l) => {
+        const m = l.match(/^([^\s,\t]+)[\s,\t]+(?:\d{3}[- ]?\d{3,4}[- ]?)?(\d{4})(?:[\s,\t]+(.*))?$/);
+        if (m) teachers.push({ name: m[1], last4: m[2], memo: (m[3] || '').trim() });
+        else bad.push(l);
+      });
+      if (bad.length) { $('#teacherError').textContent = '알아볼 수 없는 줄: ' + bad.join(' / '); return; }
+      if (!teachers.length) return;
+      const res = await run('등록하는 중…', () => api('saveTeachers', { teachers }));
+      if (!res) return;
+      state.teachers = res.teachers;
+      $('#teacherInput').value = '';
+      renderTeachers();
+      toast(`${res.added}명을 새로 등록했습니다.`);
+    });
+    $('#teacherRows').addEventListener('click', async (e) => {
+      const b = e.target.closest('[data-del-teacher]');
+      if (!b) return;
+      const t = state.teachers.find((x) => x.id === b.dataset.delTeacher);
+      if (!confirm(`${t.name} 선생님을 명단에서 뺄까요?`)) return;
+      const list = await run('빼는 중…', () => api('deleteTeacher', { id: t.id }));
+      if (list) { state.teachers = list; renderTeachers(); }
+    });
+  }
+
+  async function loadTeachers() {
+    const list = await run('명단을 불러오는 중…', () => api('listTeachers'));
+    if (list) { state.teachers = list; renderTeachers(); }
+  }
+
+  function renderTeachers() {
+    const list = state.teachers.slice().sort((a, b) => String(a.name).localeCompare(String(b.name), 'ko'));
+    $('#teacherCount').textContent = `${list.length}명`;
+    $('#teacherRows').innerHTML = list.length
+      ? list.map((t) => `<tr><td>${esc(t.name)}</td><td class="muted">${esc(t.memo)}</td><td class="muted hide-sm">${esc(t.created)}</td>
+        <td><button class="btn small danger" type="button" data-del-teacher="${esc(t.id)}">빼기</button></td></tr>`).join('')
+      : '<tr><td colspan="4" class="muted">아직 없습니다.</td></tr>';
+  }
+
+  /* ───────────── 시작 ───────────── */
+
+  function start() {
+    if (CFG.SCHOOL_NAME) {
+      $('#brandName').textContent = `${CFG.SCHOOL_NAME} 수상 관리`;
+      document.title = `${CFG.SCHOOL_NAME} 수상 관리`;
+    }
+    initLogin();
+    initTabs();
+    initPrint();
+    initLedger();
+    initAwards();
+    initTeachers();
+    if (!CFG.API_URL) { showView('setupView'); return; }
+    if (state.session && state.session.token) enter().catch(() => logout());
+    else showView('loginView');
+  }
+
+  start();
+})();

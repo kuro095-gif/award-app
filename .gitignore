@@ -1,0 +1,7 @@
+# 학생 정보·양식은 저장소에 올리지 않는다
+*.hwpx
+*.hwp
+*.xlsx
+*.xls
+node_modules/
+.DS_Store

@@ -1,0 +1,198 @@
+<!doctype html>
+<html lang="ko">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>수상 관리</title>
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Ccircle cx='16' cy='13' r='9' fill='%23b8860b'/%3E%3Cpath d='M10 20l-3 10 5-2 3 3 2-9zM22 20l3 10-5-2-3 3-2-9z' fill='%231f3a5f'/%3E%3C/svg%3E">
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/gh/orioncactus/pretendard@v1.3.9/dist/web/variable/pretendardvariable-dynamic-subset.min.css">
+  <link rel="stylesheet" href="css/style.css">
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand"><span class="seal" aria-hidden="true"></span><span id="brandName">수상 관리</span></div>
+    <div class="who" id="who" hidden>
+      <span id="whoName"></span>
+      <button class="btn ghost small" id="logoutBtn" type="button">로그아웃</button>
+    </div>
+  </header>
+
+  <main id="app">
+    <!-- 로그인 -->
+    <section id="loginView" class="login" hidden>
+      <div class="card login-card">
+        <h1>수상 관리</h1>
+        <p class="muted">상장 출력과 수상 신청</p>
+        <div class="seg" role="tablist">
+          <button type="button" role="tab" data-mode="teacher" class="on">선생님</button>
+          <button type="button" role="tab" data-mode="admin">관리자</button>
+        </div>
+        <form id="loginForm" autocomplete="off">
+          <div data-for="teacher">
+            <label>이름<input name="name" autocomplete="name" placeholder="홍길동"></label>
+            <label>휴대폰 뒤 4자리<input name="last4" inputmode="numeric" maxlength="4" pattern="\d{4}" placeholder="0000" type="password"></label>
+          </div>
+          <div data-for="admin" hidden>
+            <label>관리자 PIN<input name="pin" inputmode="numeric" type="password" placeholder="PIN"></label>
+          </div>
+          <button class="btn primary block" type="submit">들어가기</button>
+          <p class="error" id="loginError" role="alert"></p>
+        </form>
+      </div>
+    </section>
+
+    <!-- 설정 안내 -->
+    <section id="setupView" class="login" hidden>
+      <div class="card login-card">
+        <h1>서버 주소가 없습니다</h1>
+        <p>저장소의 <code>docs/config.js</code>에 Apps Script 웹 앱 주소(API_URL)를 넣어 주세요. 자세한 순서는 README에 있습니다.</p>
+      </div>
+    </section>
+
+    <!-- 본 화면 -->
+    <section id="mainView" hidden>
+      <nav class="tabs" id="tabs">
+        <button type="button" data-tab="print" class="on">상장 출력</button>
+        <button type="button" data-tab="apply" disabled title="2단계에서 열립니다">추천 신청 <small>준비 중</small></button>
+        <button type="button" data-tab="ledger" data-admin>수상대장 올리기</button>
+        <button type="button" data-tab="awards" data-admin>상 관리</button>
+        <button type="button" data-tab="teachers" data-admin>교사 명단</button>
+      </nav>
+
+      <!-- 상장 출력 -->
+      <div class="panel" data-panel="print">
+        <div class="toolbar">
+          <label class="field">회차
+            <select id="batchSelect"></select>
+          </label>
+          <label class="field">학년
+            <select id="gradeFilter"><option value="">전체</option></select>
+          </label>
+          <label class="field">반
+            <select id="classFilter"><option value="">전체</option></select>
+          </label>
+          <label class="field grow">이름 찾기
+            <input id="nameFilter" type="search" placeholder="이름">
+          </label>
+        </div>
+        <div class="chips" id="awardChips"></div>
+        <div class="empty" id="printEmpty" hidden></div>
+        <div class="table-wrap" id="printTableWrap" hidden>
+          <table class="grid">
+            <thead><tr>
+              <th class="check"><input type="checkbox" id="checkAll" aria-label="모두 고르기"></th>
+              <th>학번</th><th>성명</th><th>수상명</th><th class="hide-sm">상장번호</th><th class="hide-sm">수상일자</th>
+            </tr></thead>
+            <tbody id="printRows"></tbody>
+          </table>
+        </div>
+        <div class="actionbar" id="printBar" hidden>
+          <span id="printCount"></span>
+          <button class="btn primary" id="printBtn" type="button">상장 내려받기 (hwpx)</button>
+        </div>
+        <p class="hint">내려받은 파일을 한글에서 열고, 상장 용지를 넣어 인쇄하세요. 한 학생이 한 쪽입니다.</p>
+      </div>
+
+      <!-- 수상대장 올리기 -->
+      <div class="panel" data-panel="ledger" hidden>
+        <div class="card">
+          <h2>나이스 수상대장 올리기</h2>
+          <p class="muted">나이스에서 내려받은 수상대장 엑셀(xlsx)을 올리면 선생님들이 상장을 뽑을 수 있습니다. 이미 올린 상장번호는 건너뜁니다.</p>
+          <label class="drop" id="ledgerDrop">
+            <input type="file" id="ledgerFile" accept=".xlsx,.xls">
+            <span>엑셀 파일을 끌어다 놓거나 눌러서 고르세요</span>
+          </label>
+          <div id="ledgerPreview" hidden>
+            <table class="grid compact" id="ledgerSummary"></table>
+            <p class="warn" id="ledgerWarn"></p>
+            <label class="field">회차 이름<input id="batchName"></label>
+            <button class="btn primary" id="ledgerUploadBtn" type="button">올리기</button>
+          </div>
+        </div>
+        <div class="card">
+          <h2>올린 회차</h2>
+          <table class="grid compact"><thead><tr><th>회차</th><th>건수</th><th>올린 날</th><th></th></tr></thead>
+            <tbody id="batchRows"></tbody></table>
+        </div>
+      </div>
+
+      <!-- 상 관리 -->
+      <div class="panel" data-panel="awards" hidden>
+        <div class="card">
+          <div class="card-head">
+            <h2>상 목록</h2>
+            <button class="btn primary small" id="newAwardBtn" type="button">상 추가</button>
+          </div>
+          <div class="award-list" id="awardList"></div>
+        </div>
+        <details class="card help">
+          <summary>양식에 넣는 칸 이름</summary>
+          <p>한글에서 양식을 열고 바뀌어야 할 자리에 아래 이름을 중괄호 두 개로 감싸 적은 뒤 hwpx로 저장하세요. 글꼴과 크기는 그 자리의 서식을 따릅니다.</p>
+          <table class="grid compact">
+            <tr><th>{{상장번호}}</th><td>제2026-2769호</td></tr>
+            <tr><th>{{수상명}}</th><td>교과우수상(공통수학2)</td></tr>
+            <tr><th>{{학년}} {{반}} {{번호}}</th><td>3, 9, 17</td></tr>
+            <tr><th>{{학번}}</th><td>3917</td></tr>
+            <tr><th>{{성명}}</th><td>홍길동</td></tr>
+            <tr><th>{{수상일자}}</th><td>2026년  7월 16일</td></tr>
+            <tr><th>{{학년도}} {{학기}}</th><td>2026, 1 (수상일자로 계산: 3~8월 1학기, 9~2월 2학기)</td></tr>
+            <tr><th>{{등급}}</th><td>최우수 등 (있을 때만)</td></tr>
+          </table>
+        </details>
+      </div>
+
+      <!-- 교사 명단 -->
+      <div class="panel" data-panel="teachers" hidden>
+        <div class="card">
+          <h2>선생님 등록</h2>
+          <p class="muted">한 줄에 한 분씩 <b>이름 휴대폰뒤4자리</b>를 적으세요. 엑셀에서 두 칸을 복사해 붙여도 됩니다. 번호는 암호처럼 바꿔 저장되어 다시 볼 수 없습니다.</p>
+          <textarea id="teacherInput" rows="6" placeholder="홍길동 1234&#10;김철수 5678 3학년 담임"></textarea>
+          <button class="btn primary" id="teacherSaveBtn" type="button">등록</button>
+          <p class="error" id="teacherError"></p>
+        </div>
+        <div class="card">
+          <div class="card-head"><h2>명단 <span class="muted" id="teacherCount"></span></h2></div>
+          <table class="grid compact"><thead><tr><th>이름</th><th>메모</th><th class="hide-sm">등록일</th><th></th></tr></thead>
+            <tbody id="teacherRows"></tbody></table>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <!-- 상 편집 -->
+  <dialog id="awardDialog">
+    <form method="dialog" id="awardForm">
+      <h2 id="awardDialogTitle">상 추가</h2>
+      <label>상 이름<input name="name" required placeholder="성실상"></label>
+      <p class="muted small">나이스 수상명의 괄호 앞부분과 같아야 합니다. 예) 교과우수상(공통수학2) → 교과우수상</p>
+      <fieldset class="radios">
+        <legend>유형</legend>
+        <label><input type="radio" name="type" value="추천형" checked> 추천형 <small>추천서를 받음</small></label>
+        <label><input type="radio" name="type" value="실적형"> 실적형 <small>실적으로 선정, 추천서 없음</small></label>
+        <label><input type="radio" name="type" value="대장형"> 대장형 <small>신청 없이 수상대장으로 출력만</small></label>
+      </fieldset>
+      <label>상의 취지 <small class="muted">(추천서 초안을 쓸 때 참고)</small><textarea name="purpose" rows="3" placeholder="준법정신이 투철하고 교육과정에 성실히 참여한 학생"></textarea></label>
+      <div class="row2">
+        <label>보이는 순서<input name="order" type="number" value="0"></label>
+        <label class="check-label"><input name="active" type="checkbox" checked> 사용</label>
+      </div>
+      <div class="dialog-actions">
+        <button class="btn ghost" value="cancel" type="button" id="awardCancel">취소</button>
+        <button class="btn primary" value="ok" type="submit">저장</button>
+      </div>
+      <p class="error" id="awardError"></p>
+    </form>
+  </dialog>
+
+  <input type="file" id="templateFile" accept=".hwpx" hidden>
+  <div class="toast" id="toast" role="status" aria-live="polite"></div>
+  <div class="busy" id="busy" hidden><div class="spinner"></div><span id="busyText">잠시만요…</span></div>
+
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/jszip/3.10.1/jszip.min.js"></script>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"></script>
+  <script src="config.js"></script>
+  <script src="js/hwpx.js"></script>
+  <script src="js/neis.js"></script>
+  <script src="js/app.js"></script>
+</body>
+</html>
