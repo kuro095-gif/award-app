@@ -101,6 +101,30 @@
     return true;
   }
 
+  /**
+   * 문단 전체가 {{칸}} 하나이고 값이 여러 줄이면, 줄마다 문단을 복제한다.
+   * (추천 내용 1. 2. 3. 이 각각 문단이 되어 문단 서식이 그대로 적용된다)
+   * 돌려준 문단들은 각자 한 줄짜리 값으로 채워진다.
+   */
+  function splitMultiline(p, values) {
+    const text = ownTextNodes(p).map((n) => n.data).join('').trim();
+    PLACEHOLDER.lastIndex = 0;
+    const m = PLACEHOLDER.exec(text);
+    if (!m || m[0] !== text || !Object.prototype.hasOwnProperty.call(values, m[1])) return [p];
+    const lines = String(values[m[1]] ?? '').replace(/\r/g, '').split('\n').map((l) => l.trim()).filter(Boolean);
+    if (lines.length < 2) return [p];
+    const parent = p.parentNode;
+    const out = lines.map((line) => {
+      const q = p.cloneNode(true);
+      parent.insertBefore(q, p);
+      fillParagraph(q, { [m[1]]: line });
+      dropLayoutCache(q);
+      return q;
+    });
+    parent.removeChild(p);
+    return out; // 이미 채웠으므로 다른 칸만 남아 있다
+  }
+
   /** 글자 안의 \n 을 <hp:lineBreak/> 로 바꾼다 */
   function expandLineBreaks(textNodes) {
     for (const n of textNodes) {
@@ -193,7 +217,9 @@
       }
       for (const c of clones) {
         const paras = [c, ...Array.from(c.getElementsByTagNameNS('*', 'p'))];
-        for (const p of paras) if (fillParagraph(p, rec)) dropLayoutCache(p);
+        for (const p of paras) {
+          for (const q of splitMultiline(p, rec)) if (fillParagraph(q, rec)) dropLayoutCache(q);
+        }
         sec.appendChild(c);
       }
     });
