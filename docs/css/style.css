@@ -135,6 +135,13 @@ input[type=checkbox], input[type=radio] { width: auto; display: inline-block; ma
 #ledgerPreview { margin-top: 16px; }
 #ledgerPreview .field { max-width: 420px; }
 
+/* 명렬표 */
+.roster-grade { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-bottom: 10px; }
+.roster-grade > b { width: 48px; color: var(--muted); font-weight: 600; }
+.roster-class { border: 1px solid var(--line); border-radius: 8px; padding: 6px 10px; font-size: .88rem; line-height: 1.35; min-width: 84px; }
+.roster-class small { display: block; color: var(--muted); }
+.roster-class.missing { border-style: dashed; color: var(--muted); }
+
 /* 상 관리 */
 .award-list { display: grid; gap: 10px; }
 .award {

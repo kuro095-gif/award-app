@@ -23,6 +23,7 @@
     templates: {}, // awardId:kind:updated → ArrayBuffer
     print: { batchId: '', award: '', grade: '', cls: '', q: '', selected: new Set() },
     teachers: [],
+    roster: [], // 반별 요약 [{grade, cls, dept, count, uploaded}]
   };
 
   /* ───────────── 서버 ───────────── */
@@ -135,6 +136,7 @@
     if (tab === 'ledger') renderBatches();
     if (tab === 'awards') renderAwards();
     if (tab === 'teachers') loadTeachers();
+    if (tab === 'roster') loadRoster();
   }
 
   /* ───────────── 상장 출력 ───────────── */
@@ -546,6 +548,97 @@
     });
   }
 
+  /* ───────────── 학생 명렬표 ───────────── */
+
+  let pendingRoster = null;
+
+  function initRoster() {
+    const drop = $('#rosterDrop');
+    $('#rosterFile').addEventListener('change', (e) => e.target.files.length && readRoster(Array.from(e.target.files)));
+    ['dragenter', 'dragover'].forEach((t) => drop.addEventListener(t, (e) => { e.preventDefault(); drop.classList.add('over'); }));
+    ['dragleave', 'drop'].forEach((t) => drop.addEventListener(t, (e) => { e.preventDefault(); drop.classList.remove('over'); }));
+    drop.addEventListener('drop', (e) => e.dataTransfer.files.length && readRoster(Array.from(e.dataTransfer.files)));
+    $('#rosterUploadBtn').addEventListener('click', uploadRoster);
+  }
+
+  async function loadRoster() {
+    const list = await run('명렬표를 불러오는 중…', () => api('rosterSummary'));
+    if (list) { state.roster = list; renderRoster(); }
+  }
+
+  async function readRoster(files) {
+    const byClass = new Map();
+    const errors = [];
+    const dups = [];
+    for (const f of files) {
+      try {
+        const c = NEIS.parseRoster(await f.arrayBuffer());
+        const key = `${c.grade}-${c.cls}`;
+        if (byClass.has(key)) dups.push(`${c.grade}학년 ${c.cls}반`);
+        byClass.set(key, c);
+      } catch (e) {
+        errors.push(`${f.name}: ${e.message}`);
+      }
+    }
+    $('#rosterFile').value = '';
+    if (!byClass.size) { toast(errors[0] || '읽을 수 있는 파일이 없습니다.', true); return; }
+    const classes = Array.from(byClass.values()).sort((a, b) => a.grade - b.grade || a.cls - b.cls);
+    pendingRoster = classes;
+    const saved = new Map(state.roster.map((r) => [`${r.grade}-${r.cls}`, r.count]));
+    $('#rosterPreviewRows').innerHTML = classes.map((c) => {
+      const old = saved.get(`${c.grade}-${c.cls}`);
+      return `<tr><td>${c.grade}학년 ${c.cls}반</td><td>${esc(c.dept)}</td><td class="num">${c.students.length}명</td>
+        <td class="num muted">${old === undefined ? '새로 추가' : old + '명 → 바뀜'}</td></tr>`;
+    }).join('') + `<tr><th>합계</th><td></td><th class="num">${classes.reduce((n, c) => n + c.students.length, 0)}명</th><td></td></tr>`;
+    const warns = [];
+    if (dups.length) warns.push(`같은 반 파일이 두 번 들어왔습니다(${[...new Set(dups)].join(', ')}). 나중 파일 하나만 씁니다.`);
+    if (errors.length) warns.push(`읽지 못한 파일: ${errors.join(' / ')}`);
+    $('#rosterWarn').textContent = warns.join(' ');
+    $('#rosterReplaceAll').checked = false;
+    $('#rosterPreview').hidden = false;
+  }
+
+  async function uploadRoster() {
+    if (!pendingRoster) return;
+    const replaceAll = $('#rosterReplaceAll').checked;
+    if (replaceAll && !confirm('저장된 명렬표를 모두 지우고 이 파일들로 새로 채울까요? 여기 없는 반은 사라집니다.')) return;
+    const total = pendingRoster.reduce((n, c) => n + c.students.length, 0);
+    const list = await run(`${pendingRoster.length}개 반, ${total}명을 올리는 중…`, () => api('uploadRoster', {
+      replaceAll,
+      classes: pendingRoster.map((c) => ({ grade: c.grade, cls: c.cls, dept: c.dept, students: c.students })),
+    }));
+    if (!list) return;
+    state.roster = list;
+    state.students = null; // 학생 찾기 목록은 다시 받는다
+    pendingRoster = null;
+    $('#rosterPreview').hidden = true;
+    renderRoster();
+    toast(`${total}명을 올렸습니다.`);
+  }
+
+  function renderRoster() {
+    const list = state.roster;
+    const total = list.reduce((n, r) => n + r.count, 0);
+    $('#rosterTotal').textContent = list.length ? `${list.length}개 반 · ${total}명` : '';
+    if (!list.length) {
+      $('#rosterSummary').innerHTML = '<div class="empty">아직 올린 명렬표가 없습니다.</div>';
+      return;
+    }
+    const grades = [...new Set(list.map((r) => r.grade))].sort();
+    $('#rosterSummary').innerHTML = grades.map((g) => {
+      const rows = list.filter((r) => r.grade === g);
+      const maxCls = Math.max(...rows.map((r) => r.cls));
+      const cells = [];
+      for (let c = 1; c <= maxCls; c++) {
+        const r = rows.find((x) => x.cls === c);
+        cells.push(r
+          ? `<div class="roster-class" title="${esc(r.uploaded)} 올림"><b>${c}반</b> ${r.count}명<small>${esc(r.dept)}</small></div>`
+          : `<div class="roster-class missing"><b>${c}반</b> 없음<small>&nbsp;</small></div>`);
+      }
+      return `<div class="roster-grade"><b>${g}학년</b>${cells.join('')}</div>`;
+    }).join('');
+  }
+
   /* ───────────── 교사 명단 ───────────── */
 
   function initTeachers() {
@@ -605,6 +698,7 @@
     initLedger();
     initAwards();
     initTeachers();
+    initRoster();
     if (!API_OK) {
       if (CFG.API_URL) {
         $('#setupMsg').innerHTML = `지금 들어 있는 주소 <code>${esc(CFG.API_URL)}</code>는 서버 주소가 아닙니다.<br>`

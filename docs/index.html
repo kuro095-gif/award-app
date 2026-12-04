@@ -56,6 +56,7 @@
         <button type="button" data-tab="apply" disabled title="2단계에서 열립니다">추천 신청 <small>준비 중</small></button>
         <button type="button" data-tab="ledger" data-admin>수상대장 올리기</button>
         <button type="button" data-tab="awards" data-admin>상 관리</button>
+        <button type="button" data-tab="roster" data-admin>학생 명렬표</button>
         <button type="button" data-tab="teachers" data-admin>교사 명단</button>
       </nav>
 
@@ -139,6 +140,29 @@
             <tr><th>{{등급}}</th><td>최우수 등 (있을 때만)</td></tr>
           </table>
         </details>
+      </div>
+
+      <!-- 학생 명렬표 -->
+      <div class="panel" data-panel="roster" hidden>
+        <div class="card">
+          <h2>명렬표 올리기</h2>
+          <p class="muted">나이스 <b>학교생활기록부 인적사항</b> 엑셀을 반별로 여러 개 한꺼번에 고르세요. 학과·학년·반·번호·성명·생년월일만 저장하고, 주소와 주민번호 뒷자리는 서버로 보내지 않습니다. 올린 반만 새것으로 바뀌고 다른 반은 그대로 둡니다.</p>
+          <label class="drop" id="rosterDrop">
+            <input type="file" id="rosterFile" accept=".xlsx,.xls" multiple>
+            <span>반별 엑셀 파일을 끌어다 놓거나 눌러서 고르세요 (여러 개 가능)</span>
+          </label>
+          <div id="rosterPreview" hidden>
+            <table class="grid compact"><thead><tr><th>반</th><th>학과</th><th>인원</th><th>지금 저장된 인원</th></tr></thead>
+              <tbody id="rosterPreviewRows"></tbody></table>
+            <p class="warn" id="rosterWarn"></p>
+            <label class="check-label"><input type="checkbox" id="rosterReplaceAll"> 저장된 명렬표를 모두 지우고 이 파일들로 새로 채우기 (새 학년도)</label>
+            <button class="btn primary" id="rosterUploadBtn" type="button">올리기</button>
+          </div>
+        </div>
+        <div class="card">
+          <div class="card-head"><h2>저장된 명렬표 <span class="muted" id="rosterTotal"></span></h2></div>
+          <div id="rosterSummary"></div>
+        </div>
       </div>
 
       <!-- 교사 명단 -->

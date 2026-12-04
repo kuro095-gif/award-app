@@ -57,6 +57,48 @@
     return Number.isFinite(n) ? n : '';
   }
 
+  /**
+   * 나이스 '학교생활기록부 인적사항' 엑셀(반 하나) → { dept, grade, cls, students:[{num, name, birth}] }
+   * 주소·주민번호 뒷자리는 읽지 않는다. 생년월일은 주민번호 앞 6자리로 "08.12.25." 모양.
+   */
+  function parseRoster(buf) {
+    const wb = XLSX.read(buf, { type: 'array' });
+    const ws = wb.Sheets[wb.SheetNames[0]];
+    const grid = XLSX.utils.sheet_to_json(ws, { header: 1, raw: false, defval: '' });
+    let title = null;
+    for (let r = 0; r < Math.min(grid.length, 15) && !title; r++) {
+      for (const c of grid[r]) {
+        const m = String(c).match(/^(.*?)\s*(\d)\s*학년\s*(\d+)\s*반/);
+        if (m) { title = m; break; }
+      }
+    }
+    if (!title) throw new Error('"○학년 ○반" 제목을 찾지 못했습니다. 나이스 학교생활기록부 인적사항 엑셀인지 확인해 주세요.');
+    const words = title[1].trim().split(/\s+/);
+    const dept = words[words.length - 1] || '';
+    let col = null;
+    const students = [];
+    const seen = new Set();
+    for (const line of grid) {
+      const heads = line.map(norm);
+      if (heads.includes('성명') && heads.some((h) => h.startsWith('번호'))) {
+        col = { num: heads.findIndex((h) => h.startsWith('번호')), name: heads.indexOf('성명'), rrn: heads.findIndex((h) => h.startsWith('주민')) };
+        continue; // 쪽마다 반복되는 머리글
+      }
+      if (!col) continue;
+      const num = toInt(line[col.num]);
+      const name = String(line[col.name] ?? '').trim();
+      if (!num || !name) continue;
+      const key = num + '|' + name;
+      if (seen.has(key)) continue;
+      seen.add(key);
+      const rrn = col.rrn >= 0 ? String(line[col.rrn] ?? '').match(/^\s*(\d{2})(\d{2})(\d{2})/) : null;
+      students.push({ num, name, birth: rrn ? `${rrn[1]}.${rrn[2]}.${rrn[3]}.` : '' });
+    }
+    if (!students.length) throw new Error('학생 줄을 찾지 못했습니다.');
+    students.sort((a, b) => a.num - b.num);
+    return { dept, grade: +title[2], cls: +title[3], students };
+  }
+
   /** 수상명에서 상 이름만: "교과우수상(공통수학2)" → "교과우수상" */
   function baseAwardName(name) {
     return String(name || '').split('(')[0].trim();
@@ -114,5 +156,5 @@
 
   const CERT_FIELDS = ['상장번호', '수상명', '등급', '학년', '반', '번호', '학번', '성명', '수상일자', '학년도', '학기'];
 
-  global.NEIS = { todayText, parseLedger, baseAwardName, formatAwardDate, schoolTerm, certificateValues, studentNo, CERT_FIELDS };
+  global.NEIS = { todayText, parseLedger, parseRoster, baseAwardName, formatAwardDate, schoolTerm, certificateValues, studentNo, CERT_FIELDS };
 })(window);

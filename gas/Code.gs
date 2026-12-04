@@ -16,6 +16,7 @@ const SHEETS = {
   교사: ['ID', '이름', '확인값', '메모', '등록일'],
   상: ['ID', '상이름', '유형', '취지', '상장양식ID', '상장양식이름', '추천서양식ID', '추천서양식이름', '사용', '순서', '수정일'],
   회차: ['ID', '이름', '올린날', '건수', '올린사람'],
+  학생: ['학번', '학년', '반', '번호', '성명', '학과', '생년월일', '올린날'],
   수상대장: ['회차ID', '학년', '반', '번호', '성명', '학과', '수상명', '등급', '상장번호', '수상일자', '수여기관', '결재상태', '비고'],
 };
 
@@ -90,6 +91,10 @@ const ACTIONS = {
   deleteAward: { role: 'admin', run: deleteAward_ },
   uploadTemplate: { role: 'admin', run: uploadTemplate_ },
   removeTemplate: { role: 'admin', run: removeTemplate_ },
+
+  listStudents: { role: 'any', run: listStudents_ },
+  rosterSummary: { role: 'admin', run: rosterSummary_ },
+  uploadRoster: { role: 'admin', run: uploadRoster_ },
 
   uploadLedger: { role: 'admin', run: uploadLedger_ },
   deleteBatch: { role: 'admin', run: deleteBatch_ },
@@ -174,8 +179,16 @@ function checkToken_(token, need) {
 function sheet_(name) {
   const id = PropertiesService.getScriptProperties().getProperty('SPREADSHEET_ID');
   if (!id) throw new Error('서버 설정이 끝나지 않았습니다. (setup 실행 필요)');
-  const sh = SpreadsheetApp.openById(id).getSheetByName(name);
-  if (!sh) throw new Error(name + ' 시트가 없습니다. setup을 다시 실행해 주세요.');
+  const ss = SpreadsheetApp.openById(id);
+  let sh = ss.getSheetByName(name);
+  if (!sh) {
+    // 새 기능으로 생긴 시트는 처음 쓸 때 만든다 (setup을 다시 돌리지 않아도 됨)
+    if (!SHEETS[name]) throw new Error(name + ' 시트가 없습니다.');
+    sh = ss.insertSheet(name);
+    sh.getRange(1, 1, sh.getMaxRows(), SHEETS[name].length).setNumberFormat('@');
+    sh.getRange(1, 1, 1, SHEETS[name].length).setValues([SHEETS[name]]).setFontWeight('bold');
+    sh.setFrozenRows(1);
+  }
   return sh;
 }
 
@@ -244,6 +257,59 @@ function listBatches_() {
   return readTable_('회차').map(function (b) {
     return { id: b.ID, name: b.이름, uploaded: b.올린날, count: Number(b.건수) || 0 };
   }).reverse();
+}
+
+/* ───────────── 학생 명렬표 ───────────── */
+
+/** 학생 찾기용 목록 (생년월일은 보내지 않는다) */
+function listStudents_() {
+  return readTable_('학생').map(function (r) {
+    return { no: r.학번, grade: Number(r.학년), cls: Number(r.반), num: Number(r.번호), name: r.성명, dept: r.학과 };
+  });
+}
+
+function rosterSummary_() {
+  const map = {};
+  readTable_('학생').forEach(function (r) {
+    const k = r.학년 + '-' + r.반;
+    if (!map[k]) map[k] = { grade: Number(r.학년), cls: Number(r.반), dept: r.학과, count: 0, uploaded: r.올린날 };
+    map[k].count++;
+  });
+  return Object.keys(map).map(function (k) { return map[k]; })
+    .sort(function (a, b) { return a.grade - b.grade || a.cls - b.cls; });
+}
+
+/**
+ * req.classes: [{grade, cls, dept, students: [{num, name, birth}]}]
+ * 올린 반은 통째로 바꾸고, 다른 반은 그대로 둔다. req.replaceAll이면 모두 지우고 새로 넣는다.
+ */
+function uploadRoster_(req) {
+  const classes = req.classes || [];
+  if (!classes.length) throw new Error('올릴 반이 없습니다.');
+  return withLock_(function () {
+    const keyOf = function (g, c) { return g + '-' + c; };
+    const incoming = {};
+    classes.forEach(function (c) { incoming[keyOf(Number(c.grade), Number(c.cls))] = true; });
+    const keep = req.replaceAll ? [] : readTable_('학생').filter(function (r) {
+      return !incoming[keyOf(Number(r.학년), Number(r.반))];
+    });
+    const now = now_();
+    classes.forEach(function (c) {
+      const g = Number(c.grade), cl = Number(c.cls);
+      if (!(g >= 1 && g <= 3) || !(cl >= 1 && cl <= 20)) throw new Error('학년·반을 알 수 없는 파일이 있습니다.');
+      (c.students || []).forEach(function (st) {
+        const num = Number(st.num);
+        if (!num || !st.name) return;
+        keep.push({
+          학번: String(g) + String(cl) + ('0' + num).slice(-2), 학년: g, 반: cl, 번호: num,
+          성명: String(st.name).trim(), 학과: String(c.dept || ''), 생년월일: String(st.birth || ''), 올린날: now,
+        });
+      });
+    });
+    keep.sort(function (a, b) { return a.학년 - b.학년 || a.반 - b.반 || a.번호 - b.번호; });
+    writeTable_('학생', keep);
+    return rosterSummary_();
+  });
 }
 
 /* ───────────── 교사 명단 ───────────── */
