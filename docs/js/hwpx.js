@@ -12,13 +12,15 @@
   const NS_HP = 'http://www.hancom.co.kr/hwpml/2011/paragraph';
   const SECTION = 'Contents/section0.xml';
   const XML_DECL = '<?xml version="1.0" encoding="UTF-8" standalone="yes" ?>';
-  const PLACEHOLDER = /\{\{\s*([^{}]+?)\s*\}\}/g;
+  // {{칸}} — 전각 중괄호 ｛｛칸｝｝도 받아 준다
+  const PLACEHOLDER = /[{｛]{2}\s*([^{}｛｝]+?)\s*[}｝]{2}/g;
   // 쪽마다 고유해야 하는 개체(표, 그림, 도형)
   const OBJECT_TAGS = new Set(['tbl', 'pic', 'rect', 'ellipse', 'arc', 'polygon', 'curve',
     'line', 'container', 'ole', 'equation', 'textart', 'connectLine']);
 
   function isHp(node, name) {
-    return node && node.nodeType === 1 && node.namespaceURI === NS_HP && node.localName === name;
+    // 한글 버전마다 이름공간 주소가 다를 수 있어 태그 이름만 본다
+    return node && node.nodeType === 1 && node.localName === name;
   }
 
   function parseXml(text) {
@@ -38,7 +40,7 @@
   /** 이 문단(p)에 직접 속한 글자 노드들 (표 안의 다른 문단 글자는 제외) */
   function ownTextNodes(p) {
     const result = [];
-    const ts = p.getElementsByTagNameNS(NS_HP, 't');
+    const ts = p.getElementsByTagNameNS('*', 't');
     for (const t of ts) {
       let a = t.parentNode;
       while (a && !isHp(a, 'p')) a = a.parentNode;
@@ -53,7 +55,7 @@
     const nodes = ownTextNodes(p);
     if (!nodes.length) return false;
     const full = nodes.map((n) => n.data).join('');
-    if (full.indexOf('{{') < 0) return false;
+    if (!/[{｛]{2}/.test(full)) return false;
 
     // 각 글자 노드의 시작 위치
     const starts = [];
@@ -107,7 +109,7 @@
       const doc = n.ownerDocument;
       const parent = n.parentNode;
       parts.forEach((part, idx) => {
-        if (idx > 0) parent.insertBefore(doc.createElementNS(NS_HP, 'hp:lineBreak'), n);
+        if (idx > 0) parent.insertBefore(doc.createElementNS(parent.namespaceURI || NS_HP, (parent.prefix ? parent.prefix + ':' : '') + 'lineBreak'), n);
         if (part) parent.insertBefore(doc.createTextNode(part), n);
       });
       parent.removeChild(n);
@@ -138,7 +140,7 @@
   }
 
   function renumberObjects(root, nextId) {
-    const all = root.getElementsByTagNameNS(NS_HP, '*');
+    const all = root.getElementsByTagNameNS('*', '*');
     for (const el of all) {
       if (!OBJECT_TAGS.has(el.localName)) continue;
       if (/^\d+$/.test(el.getAttribute('id') || '')) el.setAttribute('id', String(nextId()));
@@ -158,7 +160,7 @@
     const { xml } = await openTemplate(data);
     const doc = parseXml(xml);
     const names = new Set();
-    for (const p of doc.getElementsByTagNameNS(NS_HP, 'p')) {
+    for (const p of doc.getElementsByTagNameNS('*', 'p')) {
       const text = ownTextNodes(p).map((n) => n.data).join('');
       let m;
       PLACEHOLDER.lastIndex = 0;
@@ -190,7 +192,7 @@
         clones.forEach((c) => renumberObjects(c, nextId));
       }
       for (const c of clones) {
-        const paras = [c, ...Array.from(c.getElementsByTagNameNS(NS_HP, 'p'))];
+        const paras = [c, ...Array.from(c.getElementsByTagNameNS('*', 'p'))];
         for (const p of paras) if (fillParagraph(p, rec)) dropLayoutCache(p);
         sec.appendChild(c);
       }

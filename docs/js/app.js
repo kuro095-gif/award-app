@@ -465,7 +465,13 @@
         const fields = await HWPX.listFields(bytes);
         const known = templateTarget.kind === 'cert' ? NEIS.CERT_FIELDS : ['학번', '성명', '생년월일', '추천내용', '작성일', '추천교사', '학년', '반', '번호', '수상명'];
         const unknown = fields.filter((f) => !known.includes(f));
-        let msg = fields.length ? `찾은 칸: ${fields.join(', ')}` : '양식에서 {{칸}}을 하나도 찾지 못했습니다.';
+        if (!fields.length) {
+          alert(`'${file.name}'에서 {{칸}}을 하나도 찾지 못해 올리지 않았습니다.\n\n`
+            + '이름·상장번호 자리를 {{성명}}, {{상장번호}}처럼 바꾼 양식을 올려 주세요. '
+            + '(원래 상장 파일이 아니라, {{칸}} 표시를 넣은 양식이어야 합니다.)');
+          return;
+        }
+        let msg = `찾은 칸: ${fields.join(', ')}`;
         if (unknown.length) msg += `\n\n알 수 없는 칸: ${unknown.join(', ')} (그대로 인쇄됩니다)`;
         if (!confirm(msg + '\n\n이 양식을 올릴까요?')) return;
         await saveAwards('양식을 올리는 중…', () => api('uploadTemplate', {
