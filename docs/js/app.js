@@ -137,6 +137,7 @@
     if (tab === 'awards') renderAwards();
     if (tab === 'teachers') loadTeachers();
     if (tab === 'roster') loadRoster();
+    if (tab === 'apply') enterApply();
   }
 
   /* ───────────── 상장 출력 ───────────── */
@@ -417,7 +418,7 @@
       const award = {
         id: editingAward && editingAward.id,
         name: f.elements.name.value.trim(), type: f.type.value, purpose: f.purpose.value.trim(),
-        order: Number(f.order.value) || 0, active: f.active.checked,
+        order: Number(f.order.value) || 0, active: f.active.checked, open: f.elements.open.checked,
       };
       try {
         state.awards = await busy('저장하는 중…', () => api('saveAward', { award }));
@@ -502,6 +503,7 @@
       f.purpose.value = award.purpose || '';
       f.order.value = award.order || 0;
       f.active.checked = award.active;
+      f.elements.open.checked = !!award.open;
     } else {
       f.order.value = (state.awards.reduce((m, a) => Math.max(m, a.order || 0), 0) + 1);
     }
@@ -525,7 +527,7 @@
       return;
     }
     $('#awardList').innerHTML = state.awards.map((a) => `<div class="award${a.active ? '' : ' off'}">
-      <div><span class="award-name">${esc(a.name)}</span><span class="badge">${esc(a.type)}</span>${a.active ? '' : '<span class="badge gray">사용 안 함</span>'}
+      <div><span class="award-name">${esc(a.name)}</span><span class="badge">${esc(a.type)}</span>${a.open ? '<span class="badge open">신청 받는 중</span>' : ''}${a.active ? '' : '<span class="badge gray">사용 안 함</span>'}
         ${a.purpose ? `<div class="muted small">${esc(a.purpose)}</div>` : ''}</div>
       <div class="award-actions">
         <button class="btn small" type="button" data-act="edit" data-id="${esc(a.id)}">고치기</button>
@@ -545,6 +547,276 @@
         { 학년: 3, 반: 9, 번호: 17, 성명: '김견본', 수상명: award.name + '(긴 과목 이름 예시, 둘째 과목, 셋째 과목)', 상장번호: '제0000-0002호', 수상일자: '2026.12.24.' },
       ];
       download(await HWPX.build(tpl, sample.map(NEIS.certificateValues)), `견본_${award.name}.hwpx`);
+    });
+  }
+
+  /* ───────────── 추천 신청 ───────────── */
+
+  const apply = { editing: null, student: null, apps: [], filter: '', checked: new Set() };
+  const isAdmin = () => state.session && state.session.role === 'admin';
+
+  /** 신청을 받을 수 있는 상 (관리자는 신청 기간과 상관없이 추천형·실적형 모두) */
+  function applyAwards() {
+    return state.awards.filter((a) => a.active && a.type !== '대장형' && (a.open || isAdmin()));
+  }
+
+  function initApply() {
+    $('#applyAward').addEventListener('change', updateApplyKind);
+    $('#applyResetBtn').addEventListener('click', () => resetApplyForm());
+    const search = $('#studentSearch');
+    search.addEventListener('input', showStudentResults);
+    search.addEventListener('focus', showStudentResults);
+    search.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter') { e.preventDefault(); const b = $('#studentResults button'); if (b) b.click(); }
+      if (e.key === 'ArrowDown') { e.preventDefault(); const b = $('#studentResults button'); if (b) b.focus(); }
+    });
+    $('#studentResults').addEventListener('keydown', (e) => {
+      const b = e.target.closest('button');
+      if (!b) return;
+      if (e.key === 'ArrowDown' && b.nextElementSibling) { e.preventDefault(); b.nextElementSibling.focus(); }
+      if (e.key === 'ArrowUp') { e.preventDefault(); (b.previousElementSibling || search).focus(); }
+    });
+    $('#studentResults').addEventListener('click', (e) => {
+      const b = e.target.closest('button[data-no]');
+      if (!b) return;
+      chooseStudent(state.students.find((x) => x.no === b.dataset.no));
+    });
+    document.addEventListener('click', (e) => {
+      if (!e.target.closest('.student-pick')) $('#studentResults').hidden = true;
+    });
+    $('#studentChosen').addEventListener('click', (e) => {
+      if (e.target.closest('button')) { chooseStudent(null); $('#studentSearch').focus(); }
+    });
+    $('#draftBtn').addEventListener('click', draftWithClaude);
+    $('#applyForm').addEventListener('submit', saveApplication);
+
+    $('#appAwardFilter').addEventListener('change', (e) => { apply.filter = e.target.value; apply.checked.clear(); drawApps(); });
+    $('#appCheckAll').addEventListener('change', (e) => {
+      appsShown().forEach((a) => (e.target.checked ? apply.checked.add(a.id) : apply.checked.delete(a.id)));
+      drawApps();
+    });
+    $('#appRows').addEventListener('change', (e) => {
+      if (!e.target.matches('input[type=checkbox]')) return;
+      if (e.target.checked) apply.checked.add(e.target.dataset.id); else apply.checked.delete(e.target.dataset.id);
+      updateAppBar();
+    });
+    $('#appRows').addEventListener('click', async (e) => {
+      const b = e.target.closest('button[data-act]');
+      if (!b) return;
+      const app = apply.apps.find((a) => a.id === b.dataset.id);
+      if (b.dataset.act === 'edit') editApplication(app);
+      if (b.dataset.act === 'delete') {
+        if (!confirm(`${app.name} 학생의 ${app.award} 신청을 지울까요?`)) return;
+        const ok = await run('지우는 중…', () => api('deleteApplication', { id: app.id }));
+        if (ok) {
+          apply.apps = apply.apps.filter((a) => a.id !== app.id);
+          apply.checked.delete(app.id);
+          if (apply.editing && apply.editing.id === app.id) resetApplyForm();
+          drawApps();
+          toast('지웠습니다.');
+        }
+      }
+    });
+    $('#recPrintBtn').addEventListener('click', printRecommendations);
+  }
+
+  async function enterApply() {
+    const data = await run('불러오는 중…', async () => {
+      const [students, apps] = await Promise.all([
+        state.students ? Promise.resolve(state.students) : api('listStudents'),
+        api('listApplications'),
+      ]);
+      return { students, apps };
+    });
+    if (!data) return;
+    state.students = data.students;
+    apply.apps = data.apps;
+    const awards = applyAwards();
+    $('#applyClosed').hidden = awards.length > 0;
+    $('#applyForm').hidden = awards.length === 0;
+    $('#applyClosed').textContent = isAdmin()
+      ? '신청을 받을 상(추천형·실적형)이 없습니다. [상 관리]에서 상을 추가해 주세요.'
+      : '지금 신청을 받는 상이 없습니다. 신청 기간에 다시 들어와 주세요.';
+    const cur = $('#applyAward').value;
+    $('#applyAward').innerHTML = awards.map((a) => `<option value="${esc(a.id)}">${esc(a.name)} (${esc(a.type)})${a.open ? '' : ' — 신청 마감'}</option>`).join('');
+    if (awards.some((a) => a.id === cur)) $('#applyAward').value = cur;
+    if (!state.students.length) {
+      $('#applyError').textContent = '명렬표가 아직 없습니다. 관리자가 [학생 명렬표]를 올려야 학생을 찾을 수 있습니다.';
+    }
+    $('#appListTitle').textContent = isAdmin() ? '전체 신청 목록' : '내 신청 목록';
+    $('#appTableWrap table').classList.toggle('show-admin', isAdmin());
+    updateApplyKind();
+    drawApps();
+  }
+
+  function currentApplyAward() {
+    return state.awards.find((a) => a.id === $('#applyAward').value);
+  }
+
+  function updateApplyKind() {
+    const a = currentApplyAward();
+    const kind = a ? a.type : '추천형';
+    $$('#applyForm [data-kind]').forEach((el) => { el.hidden = el.dataset.kind !== kind; });
+    $('#awardPurpose').textContent = a && a.purpose ? `상의 취지: ${a.purpose}` : '';
+  }
+
+  function showStudentResults() {
+    const q = $('#studentSearch').value.trim();
+    const box = $('#studentResults');
+    if (!q || !state.students) { box.hidden = true; return; }
+    const digits = q.replace(/\D/g, '');
+    const list = state.students.filter((s) => (digits && s.no.startsWith(digits)) || (!digits && s.name.includes(q))).slice(0, 12);
+    box.innerHTML = list.length
+      ? list.map((s) => `<button type="button" data-no="${esc(s.no)}"><b>${esc(s.no)}</b> ${esc(s.name)} <span class="muted">${esc(s.dept)}</span></button>`).join('')
+      : '<div class="muted" style="padding:8px 12px">찾는 학생이 없습니다.</div>';
+    box.hidden = false;
+  }
+
+  function chooseStudent(s) {
+    apply.student = s || null;
+    $('#studentResults').hidden = true;
+    $('#studentSearch').value = '';
+    $('#studentSearch').closest('label').hidden = !!s;
+    const chosen = $('#studentChosen');
+    chosen.hidden = !s;
+    chosen.innerHTML = s ? `${esc(s.no)} ${esc(s.name)} <span class="muted">${esc(s.dept)}</span><button class="btn small ghost" type="button">바꾸기</button>` : '';
+  }
+
+  function resetApplyForm() {
+    apply.editing = null;
+    chooseStudent(null);
+    $('#applyMemo').value = '';
+    $('#applyContent').value = '';
+    $('#applyRecord').value = '';
+    $('#applyError').textContent = '';
+    $('#applyTitle').textContent = '신청하기';
+    $('#applySaveBtn').textContent = '신청하기';
+    $('#applyAward').disabled = false;
+  }
+
+  function editApplication(app) {
+    resetApplyForm();
+    apply.editing = app;
+    if (![...$('#applyAward').options].some((o) => o.value === app.awardId)) {
+      $('#applyAward').insertAdjacentHTML('beforeend', `<option value="${esc(app.awardId)}">${esc(app.award)} — 신청 마감</option>`);
+    }
+    $('#applyAward').value = app.awardId;
+    $('#applyAward').disabled = true;
+    updateApplyKind();
+    const s = (state.students || []).find((x) => x.no === app.no) || { no: app.no, name: app.name, dept: '' };
+    chooseStudent(s);
+    if (app.type === '실적형') $('#applyRecord').value = app.memo || '';
+    else { $('#applyMemo').value = app.memo || ''; $('#applyContent').value = app.content || ''; }
+    $('#applyTitle').textContent = `${app.name} 학생 신청 고치기`;
+    $('#applySaveBtn').textContent = '고친 내용 저장';
+    $('#applyCard').scrollIntoView({ behavior: 'smooth', block: 'start' });
+  }
+
+  async function draftWithClaude() {
+    const a = currentApplyAward();
+    const memo = $('#applyMemo').value.trim();
+    $('#applyError').textContent = '';
+    if (!memo) { $('#applyError').textContent = '먼저 학생에 대해 아는 사실을 메모에 적어 주세요.'; return; }
+    if ($('#applyContent').value.trim() && !confirm('지금 추천 내용을 Claude 초안으로 바꿀까요?')) return;
+    try {
+      const res = await busy('Claude가 초안을 쓰는 중… (10~30초)', () => api('draftRecommendation', { awardId: a.id, memo }));
+      $('#applyContent').value = res.text;
+      $('#applyContent').focus();
+      toast('초안을 넣었습니다. 사실과 다른 곳이 없는지 꼭 읽고 고쳐 주세요.');
+    } catch (e) {
+      $('#applyError').textContent = e.message;
+    }
+  }
+
+  async function saveApplication(e) {
+    e.preventDefault();
+    $('#applyError').textContent = '';
+    const a = currentApplyAward();
+    if (!apply.student) { $('#applyError').textContent = '학생을 골라 주세요.'; return; }
+    const payload = {
+      id: apply.editing && apply.editing.id,
+      awardId: a.id,
+      studentNo: apply.student.no,
+      memo: a.type === '실적형' ? $('#applyRecord').value : $('#applyMemo').value,
+      content: a.type === '실적형' ? '' : $('#applyContent').value,
+    };
+    try {
+      const saved = await busy('저장하는 중…', () => api('saveApplication', { app: payload }));
+      const i = apply.apps.findIndex((x) => x.id === saved.id);
+      if (i >= 0) apply.apps[i] = saved; else apply.apps.push(saved);
+      toast(apply.editing ? '고쳤습니다.' : `${saved.name} 학생을 ${saved.award}에 신청했습니다.`);
+      apply.filter = saved.awardId;
+      resetApplyForm();
+      drawApps();
+    } catch (err) {
+      $('#applyError').textContent = err.message;
+    }
+  }
+
+  function appsShown() {
+    return apply.apps.filter((a) => a.awardId === apply.filter)
+      .sort((x, y) => x.grade - y.grade || x.cls - y.cls || x.num - y.num);
+  }
+
+  function drawApps() {
+    const awardIds = [...new Set(apply.apps.map((a) => a.awardId))];
+    if (!awardIds.includes(apply.filter)) apply.filter = awardIds[0] || '';
+    $('#appAwardFilter').innerHTML = awardIds.map((id) => {
+      const n = apply.apps.filter((a) => a.awardId === id).length;
+      const name = (apply.apps.find((a) => a.awardId === id) || {}).award;
+      return `<option value="${esc(id)}">${esc(name)} (${n}명)</option>`;
+    }).join('');
+    $('#appAwardFilter').value = apply.filter;
+    $('#appAwardFilter').closest('label').hidden = !awardIds.length;
+    const rows = appsShown();
+    $('#appEmpty').hidden = rows.length > 0;
+    $('#appTableWrap').hidden = !rows.length;
+    $('#appBar').hidden = !rows.length;
+    $('#appRows').innerHTML = rows.map((a) => {
+      const locked = a.status !== '신청' && !isAdmin();
+      return `<tr>
+        <td class="check"><input type="checkbox" data-id="${esc(a.id)}" ${apply.checked.has(a.id) ? 'checked' : ''} aria-label="${esc(a.name)} 고르기"></td>
+        <td class="num">${esc(a.no)}</td><td>${esc(a.name)}</td><td>${esc(a.award)}</td>
+        <td class="admin-col">${esc(a.teacher)}</td>
+        <td><span class="status ${esc(a.status)}">${esc(a.status)}</span></td>
+        <td class="muted hide-sm">${esc(a.updated)}</td>
+        <td class="nowrap">${locked ? '' : `<button class="btn small" type="button" data-act="edit" data-id="${esc(a.id)}">고치기</button>
+          <button class="btn small danger" type="button" data-act="delete" data-id="${esc(a.id)}">지우기</button>`}</td></tr>`;
+    }).join('');
+    updateAppBar();
+  }
+
+  function updateAppBar() {
+    const rows = appsShown();
+    const n = rows.filter((a) => apply.checked.has(a.id)).length;
+    const award = state.awards.find((x) => x.id === apply.filter);
+    const isRec = award ? award.type === '추천형' : rows[0] && rows[0].type === '추천형';
+    $('#appCheckAll').checked = rows.length > 0 && rows.every((a) => apply.checked.has(a.id));
+    $('#recPrintBtn').hidden = !isRec;
+    $('#appCount').textContent = isRec
+      ? (n ? `${n}명 골랐습니다` : '추천서를 뽑을 학생을 고르세요')
+      : '실적형 상은 추천서가 없습니다.';
+    $('#recPrintBtn').disabled = !n;
+  }
+
+  async function printRecommendations() {
+    const ids = appsShown().filter((a) => apply.checked.has(a.id)).map((a) => a.id);
+    const award = state.awards.find((x) => x.id === apply.filter);
+    if (!award || !award.recFile) {
+      toast(`'${award ? award.name : ''}' 추천서 양식이 등록되지 않았습니다. 관리자에게 문의해 주세요.`, true);
+      return;
+    }
+    await run(`추천서 ${ids.length}장을 만드는 중…`, async () => {
+      const [tpl, rows] = await Promise.all([loadTemplate(award, 'rec'), api('printApplications', { ids })]);
+      rows.sort((x, y) => x.grade - y.grade || x.cls - y.cls || x.num - y.num);
+      const today = NEIS.todayText();
+      const records = rows.map((r) => ({
+        수상명: r.award, 학번: r.no, 학년: r.grade, 반: r.cls, 번호: r.num, 성명: r.name,
+        생년월일: r.birth, 추천내용: r.content, 작성일: today, 추천교사: r.teacher === '관리자' ? '' : r.teacher,
+      }));
+      const blob = await HWPX.build(tpl, records);
+      download(blob, `추천서_${award.name}_${records.length === 1 ? records[0].성명 : records.length + '명'}.hwpx`);
+      toast('내려받았습니다. 한글에서 열어 인쇄하세요.');
     });
   }
 
@@ -699,6 +971,7 @@
     initAwards();
     initTeachers();
     initRoster();
+    initApply();
     if (!API_OK) {
       if (CFG.API_URL) {
         $('#setupMsg').innerHTML = `지금 들어 있는 주소 <code>${esc(CFG.API_URL)}</code>는 서버 주소가 아닙니다.<br>`

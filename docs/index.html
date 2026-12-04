@@ -53,7 +53,7 @@
     <section id="mainView" hidden>
       <nav class="tabs" id="tabs">
         <button type="button" data-tab="print" class="on">상장 출력</button>
-        <button type="button" data-tab="apply" disabled title="2단계에서 열립니다">추천 신청 <small>준비 중</small></button>
+        <button type="button" data-tab="apply">추천 신청</button>
         <button type="button" data-tab="ledger" data-admin>수상대장 올리기</button>
         <button type="button" data-tab="awards" data-admin>상 관리</button>
         <button type="button" data-tab="roster" data-admin>학생 명렬표</button>
@@ -92,6 +92,71 @@
           <button class="btn primary" id="printBtn" type="button">상장 내려받기 (hwpx)</button>
         </div>
         <p class="hint">내려받은 파일을 한글에서 열고, 상장 용지를 넣어 인쇄하세요. 한 학생이 한 쪽입니다.</p>
+      </div>
+
+      <!-- 추천 신청 -->
+      <div class="panel" data-panel="apply" hidden>
+        <div class="card" id="applyCard">
+          <div class="card-head">
+            <h2 id="applyTitle">신청하기</h2>
+            <button class="btn small ghost" id="applyResetBtn" type="button">새로 쓰기</button>
+          </div>
+          <div class="empty" id="applyClosed" hidden>지금 신청을 받는 상이 없습니다.</div>
+          <form id="applyForm" autocomplete="off">
+            <div class="row2">
+              <label>상<select id="applyAward" required></select></label>
+              <div class="student-pick">
+                <label>학생<input id="studentSearch" type="search" placeholder="학번(3917) 또는 이름"></label>
+                <div class="student-results" id="studentResults" hidden></div>
+                <div class="student-chosen" id="studentChosen" hidden></div>
+              </div>
+            </div>
+            <p class="muted small" id="awardPurpose"></p>
+
+            <div data-kind="추천형">
+              <label>학생에 대해 아는 사실 <small class="muted">— Claude는 이 메모만 보고 초안을 씁니다</small>
+                <textarea id="applyMemo" rows="4" placeholder="예) 1학기 개근, 학급 환경부장으로 매일 분리수거 정리, 수학 멘토링으로 친구 3명 지도, 진로(간호사) 목표가 뚜렷함"></textarea>
+              </label>
+              <p class="muted small">학생 이름·학번·생년월일은 Claude에게 보내지 않습니다. 메모에도 이름 대신 "학생"이라고 적어 주세요.</p>
+              <button class="btn" id="draftBtn" type="button">✦ Claude로 초안 쓰기</button>
+              <label class="mt">추천 내용 <small class="muted">— 추천서에 그대로 인쇄됩니다. 한 줄이 한 항목입니다.</small>
+                <textarea id="applyContent" rows="7" placeholder="1. 위 학생은 …함.&#10;2. …임."></textarea>
+              </label>
+            </div>
+            <div data-kind="실적형" hidden>
+              <label>실적 내용
+                <textarea id="applyRecord" rows="3" placeholder="예) 1학기 새아침봉사 32회 참여"></textarea>
+              </label>
+            </div>
+
+            <div class="dialog-actions">
+              <button class="btn primary" id="applySaveBtn" type="submit">신청하기</button>
+            </div>
+            <p class="error" id="applyError"></p>
+          </form>
+        </div>
+
+        <div class="card">
+          <div class="card-head">
+            <h2 id="appListTitle">내 신청 목록</h2>
+            <label class="field inline">상 <select id="appAwardFilter"></select></label>
+          </div>
+          <div class="empty" id="appEmpty" hidden>아직 신청한 학생이 없습니다.</div>
+          <div class="table-wrap" id="appTableWrap" hidden>
+            <table class="grid">
+              <thead><tr>
+                <th class="check"><input type="checkbox" id="appCheckAll" aria-label="모두 고르기"></th>
+                <th>학번</th><th>성명</th><th>상</th><th class="admin-col">신청 교사</th><th>상태</th><th class="hide-sm">고친 날</th><th></th>
+              </tr></thead>
+              <tbody id="appRows"></tbody>
+            </table>
+          </div>
+          <div class="actionbar" id="appBar" hidden>
+            <span id="appCount"></span>
+            <button class="btn primary" id="recPrintBtn" type="button">추천서 내려받기 (hwpx)</button>
+          </div>
+          <p class="hint">추천서를 한글에서 열어 인쇄한 뒤 서명해 수상 담당자에게 내 주세요.</p>
+        </div>
       </div>
 
       <!-- 수상대장 올리기 -->
@@ -199,6 +264,9 @@
       <div class="row2">
         <label>보이는 순서<input name="order" type="number" value="0"></label>
         <label class="check-label"><input name="active" type="checkbox" checked> 사용</label>
+      </div>
+      <div class="row2">
+        <label class="check-label"><input name="open" type="checkbox"> 지금 신청 받기</label>
       </div>
       <div class="dialog-actions">
         <button class="btn ghost" value="cancel" type="button" id="awardCancel">취소</button>

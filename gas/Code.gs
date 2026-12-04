@@ -14,13 +14,18 @@ const LOCK_SECONDS = 600;
 
 const SHEETS = {
   교사: ['ID', '이름', '확인값', '메모', '등록일'],
-  상: ['ID', '상이름', '유형', '취지', '상장양식ID', '상장양식이름', '추천서양식ID', '추천서양식이름', '사용', '순서', '수정일'],
+  상: ['ID', '상이름', '유형', '취지', '상장양식ID', '상장양식이름', '추천서양식ID', '추천서양식이름', '사용', '순서', '수정일', '신청중'],
+  신청: ['ID', '상ID', '상이름', '유형', '학번', '학년', '반', '번호', '성명', '교사메모', '추천내용', '신청교사', '상태', '신청일', '수정일'],
   회차: ['ID', '이름', '올린날', '건수', '올린사람'],
   학생: ['학번', '학년', '반', '번호', '성명', '학과', '생년월일', '올린날'],
   수상대장: ['회차ID', '학년', '반', '번호', '성명', '학과', '수상명', '등급', '상장번호', '수상일자', '수여기관', '결재상태', '비고'],
 };
 
 const AWARD_TYPES = ['추천형', '실적형', '대장형'];
+
+const CLAUDE_MODEL = 'claude-opus-5-5';
+const CLAUDE_EFFORT = 'low'; // 문장이 아쉬우면 'medium'으로
+const DRAFTS_PER_HOUR = 40; // 선생님 한 분이 한 시간에 쓸 수 있는 초안 수
 
 /* ───────────── 처음 설정 ───────────── */
 
@@ -95,6 +100,12 @@ const ACTIONS = {
   listStudents: { role: 'any', run: listStudents_ },
   rosterSummary: { role: 'admin', run: rosterSummary_ },
   uploadRoster: { role: 'admin', run: uploadRoster_ },
+
+  listApplications: { role: 'any', run: listApplications_ },
+  saveApplication: { role: 'any', run: saveApplication_ },
+  deleteApplication: { role: 'any', run: deleteApplication_ },
+  draftRecommendation: { role: 'any', run: draftRecommendation_ },
+  printApplications: { role: 'any', run: printApplications_ },
 
   uploadLedger: { role: 'admin', run: uploadLedger_ },
   deleteBatch: { role: 'admin', run: deleteBatch_ },
@@ -188,6 +199,14 @@ function sheet_(name) {
     sh.getRange(1, 1, sh.getMaxRows(), SHEETS[name].length).setNumberFormat('@');
     sh.getRange(1, 1, 1, SHEETS[name].length).setValues([SHEETS[name]]).setFontWeight('bold');
     sh.setFrozenRows(1);
+  } else if (SHEETS[name]) {
+    // 새 칸이 생겼으면 머리글을 맞춘다
+    const head = SHEETS[name];
+    const cur = sh.getRange(1, 1, 1, head.length).getValues()[0];
+    if (cur.join('|') !== head.join('|')) {
+      sh.getRange(1, 1, sh.getMaxRows(), head.length).setNumberFormat('@');
+      sh.getRange(1, 1, 1, head.length).setValues([head]).setFontWeight('bold');
+    }
   }
   return sh;
 }
@@ -249,6 +268,7 @@ function listAwards_() {
       id: a.ID, name: a.상이름, type: a.유형, purpose: a.취지,
       certFile: a.상장양식ID ? a.상장양식이름 : '', recFile: a.추천서양식ID ? a.추천서양식이름 : '',
       active: a.사용 !== 'N', order: Number(a.순서) || 0, updated: a.수정일,
+      open: a.신청중 === 'Y' && a.유형 !== '대장형',
     };
   }).sort(function (x, y) { return x.order - y.order || String(x.name).localeCompare(String(y.name)); });
 }
@@ -312,6 +332,156 @@ function uploadRoster_(req) {
   });
 }
 
+/* ───────────── 추천 신청 ───────────── */
+
+function appOut_(r) {
+  return {
+    id: r.ID, awardId: r.상ID, award: r.상이름, type: r.유형,
+    no: r.학번, grade: Number(r.학년), cls: Number(r.반), num: Number(r.번호), name: r.성명,
+    memo: r.교사메모, content: r.추천내용, teacher: r.신청교사, status: r.상태 || '신청',
+    created: r.신청일, updated: r.수정일,
+  };
+}
+
+/** 선생님은 자기 신청만, 관리자는 전부 */
+function listApplications_(req, me) {
+  return readTable_('신청')
+    .filter(function (r) { return me.role === 'admin' || r.신청교사 === me.name; })
+    .map(appOut_);
+}
+
+function canTouch_(row, me) {
+  if (me.role === 'admin') return;
+  if (row.신청교사 !== me.name) throw new Error('다른 선생님의 신청입니다.');
+  if ((row.상태 || '신청') !== '신청') throw new Error('이미 처리된 신청은 고치거나 지울 수 없습니다. 수상 담당자에게 문의해 주세요.');
+}
+
+function saveApplication_(req, me) {
+  const a = req.app || {};
+  return withLock_(function () {
+    const award = readTable_('상').filter(function (x) { return x.ID === a.awardId; })[0];
+    if (!award) throw new Error('없는 상입니다.');
+    if (award.유형 === '대장형') throw new Error('이 상은 신청을 받지 않습니다.');
+    if (me.role !== 'admin' && award.신청중 !== 'Y') throw new Error('지금은 이 상의 신청 기간이 아닙니다.');
+    const st = readTable_('학생').filter(function (x) { return x.학번 === String(a.studentNo); })[0];
+    if (!st) throw new Error('명렬표에 없는 학생입니다.');
+    const memo = String(a.memo || '').trim().slice(0, 3000);
+    const content = String(a.content || '').trim().slice(0, 3000);
+    if (award.유형 === '추천형' && !content) throw new Error('추천 내용을 써 주세요.');
+    if (award.유형 === '실적형' && !memo) throw new Error('실적 내용을 써 주세요.');
+
+    const rows = readTable_('신청');
+    let row = null;
+    if (a.id) {
+      row = rows.filter(function (r) { return r.ID === a.id; })[0];
+      if (!row) throw new Error('없는 신청입니다. 새로고침해 주세요.');
+      canTouch_(row, me);
+    }
+    const dup = rows.filter(function (r) { return r.상ID === award.ID && r.학번 === st.학번 && r !== row; })[0];
+    if (dup) throw new Error(st.성명 + ' 학생은 이미 ' + dup.신청교사 + ' 선생님이 ' + award.상이름 + '에 신청했습니다.');
+    if (!row) {
+      row = { ID: newId_(), 신청교사: me.name, 상태: '신청', 신청일: now_() };
+      rows.push(row);
+    }
+    row.상ID = award.ID; row.상이름 = award.상이름; row.유형 = award.유형;
+    row.학번 = st.학번; row.학년 = st.학년; row.반 = st.반; row.번호 = st.번호; row.성명 = st.성명;
+    row.교사메모 = memo; row.추천내용 = content; row.수정일 = now_();
+    writeTable_('신청', rows);
+    return appOut_(row);
+  });
+}
+
+function deleteApplication_(req, me) {
+  return withLock_(function () {
+    const rows = readTable_('신청');
+    const row = rows.filter(function (r) { return r.ID === req.id; })[0];
+    if (!row) throw new Error('없는 신청입니다.');
+    canTouch_(row, me);
+    writeTable_('신청', rows.filter(function (r) { return r !== row; }));
+    return { ok: true };
+  });
+}
+
+/** 추천서 출력용: 생년월일을 붙여서 돌려준다 (자기 신청 또는 관리자만) */
+function printApplications_(req, me) {
+  const ids = {};
+  (req.ids || []).forEach(function (id) { ids[id] = true; });
+  const birth = {};
+  readTable_('학생').forEach(function (s) { birth[s.학번] = s.생년월일; });
+  return readTable_('신청').filter(function (r) {
+    return ids[r.ID] && (me.role === 'admin' || r.신청교사 === me.name);
+  }).map(function (r) {
+    const o = appOut_(r);
+    o.birth = birth[r.학번] || '';
+    return o;
+  });
+}
+
+/**
+ * Claude로 추천 내용 초안 쓰기.
+ * 학생 이름·학번·생년월일은 보내지 않는다. 상 이름, 상 취지, 선생님 메모만 보낸다.
+ */
+function draftRecommendation_(req, me) {
+  const award = readTable_('상').filter(function (x) { return x.ID === req.awardId; })[0];
+  if (!award) throw new Error('없는 상입니다.');
+  const memo = String(req.memo || '').trim();
+  if (memo.length < 5) throw new Error('학생에 대해 아는 사실을 메모에 조금 더 적어 주세요.');
+  if (memo.length > 2000) throw new Error('메모가 너무 깁니다. 2000자 안으로 줄여 주세요.');
+  const key = PropertiesService.getScriptProperties().getProperty('ANTHROPIC_API_KEY');
+  if (!key) throw new Error('관리자가 아직 Claude API 키를 넣지 않았습니다. (스크립트 속성 ANTHROPIC_API_KEY)');
+
+  const cache = CacheService.getScriptCache();
+  const countKey = 'draft:' + me.name;
+  const used = Number(cache.get(countKey) || 0);
+  if (used >= DRAFTS_PER_HOUR) throw new Error('초안을 너무 많이 만들었습니다. 잠시 뒤 다시 해 주세요.');
+  cache.put(countKey, String(used + 1), 3600);
+
+  const system = [
+    '너는 한국 고등학교 교사를 돕는다. 교내 상 추천서의 "추천 내용" 칸에 들어갈 문장을 쓴다.',
+    '규칙:',
+    '- 교사 메모에 있는 사실만 쓴다. 메모에 없는 활동, 수치, 성격, 일화를 지어내지 않는다.',
+    '- 3~5개 항목으로 쓰고 "1. " "2. "처럼 번호를 붙인다. 한 항목은 한 문장, 한 줄이다.',
+    '- 문장은 "~함.", "~임."처럼 명사형으로 끝낸다. 학교생활기록부 문체로 담백하게 쓴다.',
+    '- 첫 항목은 "위 학생은"으로 시작할 수 있다. 학생 이름은 쓰지 않는다.',
+    '- 상의 취지와 관련된 내용을 앞에 둔다.',
+    '- 번호 붙인 항목만 출력한다. 인사말, 설명, 제목, 따옴표는 쓰지 않는다.',
+  ].join('\n');
+  const user = '상 이름: ' + award.상이름 + '\n상의 취지: ' + (award.취지 || '(없음)') + '\n\n교사 메모:\n' + memo;
+
+  const res = UrlFetchApp.fetch('https://api.anthropic.com/v1/messages', {
+    method: 'post',
+    contentType: 'application/json',
+    headers: {
+      'x-api-key': key,
+      'anthropic-version': '2026-10-21',
+      'anthropic-beta': 'server-side-fallback-2026-07-01',
+    },
+    payload: JSON.stringify({
+      model: CLAUDE_MODEL,
+      max_tokens: 16000,
+      output_config: { effort: CLAUDE_EFFORT },
+      fallbacks: 'default',
+      system: system,
+      messages: [{ role: 'user', content: user }],
+    }),
+    muteHttpExceptions: true,
+  });
+  let data;
+  try { data = JSON.parse(res.getContentText()); } catch (e) { throw new Error('Claude 응답을 읽지 못했습니다. 잠시 뒤 다시 해 주세요.'); }
+  const code = res.getResponseCode();
+  if (code !== 200) {
+    const msg = (data && data.error && data.error.message) || ('HTTP ' + code);
+    if (code === 401) throw new Error('Claude API 키가 맞지 않습니다. 관리자에게 알려 주세요.');
+    if (code === 429 || code === 529) throw new Error('Claude가 지금 바쁩니다. 잠시 뒤 다시 해 주세요.');
+    throw new Error('Claude 오류: ' + msg);
+  }
+  if (data.stop_reason === 'refusal') throw new Error('Claude가 이 메모로는 초안을 쓰지 않았습니다. 메모를 고쳐 다시 해 주세요.');
+  const text = (data.content || []).filter(function (b) { return b.type === 'text'; })
+    .map(function (b) { return b.text; }).join('').trim();
+  if (!text) throw new Error('초안이 비어 있습니다. 다시 해 주세요.');
+  return { text: text };
+}
+
 /* ───────────── 교사 명단 ───────────── */
 
 function listTeachers_() {
@@ -363,6 +533,7 @@ function saveAward_(req) {
     row.취지 = String(a.purpose || '');
     row.사용 = a.active === false ? 'N' : 'Y';
     row.순서 = Number(a.order) || 0;
+    if (a.open !== undefined) row.신청중 = a.open && a.type !== '대장형' ? 'Y' : 'N';
     row.수정일 = now_();
     writeTable_('상', rows);
     return listAwards_();

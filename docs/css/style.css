@@ -135,6 +135,33 @@ input[type=checkbox], input[type=radio] { width: auto; display: inline-block; ma
 #ledgerPreview { margin-top: 16px; }
 #ledgerPreview .field { max-width: 420px; }
 
+/* 추천 신청 */
+.student-pick { position: relative; }
+.student-results {
+  position: absolute; left: 0; right: 0; top: calc(100% - 8px); z-index: 5; background: #fff;
+  border: 1px solid var(--line); border-radius: 8px; box-shadow: 0 8px 24px rgba(16,24,40,.12); max-height: 280px; overflow: auto;
+}
+.student-results button {
+  display: flex; gap: 10px; width: 100%; text-align: left; font: inherit; border: 0; background: none; padding: 8px 12px; cursor: pointer;
+}
+.student-results button:hover, .student-results button:focus { background: var(--navy-soft); outline: none; }
+.student-results .muted { margin-left: auto; font-size: .85rem; }
+.student-chosen {
+  display: flex; align-items: center; gap: 10px; padding: 9px 12px; margin-bottom: 12px;
+  border: 1px solid var(--navy); background: var(--navy-soft); border-radius: 8px; font-weight: 600;
+}
+.student-chosen .muted { font-weight: 400; }
+.student-chosen button { margin-left: auto; }
+.mt { margin-top: 14px; }
+.field.inline { display: flex; align-items: center; gap: 8px; margin: 0; }
+.field.inline select { width: auto; margin: 0; }
+.status { display: inline-block; font-size: .8rem; font-weight: 600; padding: 1px 8px; border-radius: 999px; background: #eef2f6; color: var(--muted); }
+.status.확정 { background: #e7f6ec; color: var(--ok); }
+.status.반려 { background: #fdecea; color: var(--danger); }
+.badge.open { background: #e7f6ec; color: var(--ok); }
+.grid:not(.show-admin) .admin-col { display: none; }
+#draftBtn { border-color: var(--gold); color: #7a5a00; }
+
 /* 명렬표 */
 .roster-grade { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-bottom: 10px; }
 .roster-grade > b { width: 48px; color: var(--muted); font-weight: 600; }
@@ -190,3 +217,4 @@ dialog form { padding: 22px; }
   .actionbar { flex-direction: column; align-items: stretch; text-align: center; }
   .award { grid-template-columns: 1fr; }
 }
+.nowrap { white-space: nowrap; }
