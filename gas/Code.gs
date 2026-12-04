@@ -15,7 +15,7 @@ const LOCK_SECONDS = 600;
 const SHEETS = {
   교사: ['ID', '이름', '확인값', '메모', '등록일'],
   상: ['ID', '상이름', '유형', '취지', '상장양식ID', '상장양식이름', '추천서양식ID', '추천서양식이름', '사용', '순서', '수정일', '신청중'],
-  신청: ['ID', '상ID', '상이름', '유형', '학번', '학년', '반', '번호', '성명', '교사메모', '추천내용', '신청교사', '상태', '신청일', '수정일'],
+  신청: ['ID', '상ID', '상이름', '유형', '학번', '학년', '반', '번호', '성명', '교사메모', '추천내용', '신청교사', '상태', '신청일', '수정일', '반려사유', '서명본'],
   회차: ['ID', '이름', '올린날', '건수', '올린사람'],
   학생: ['학번', '학년', '반', '번호', '성명', '학과', '생년월일', '올린날'],
   수상대장: ['회차ID', '학년', '반', '번호', '성명', '학과', '수상명', '등급', '상장번호', '수상일자', '수여기관', '결재상태', '비고'],
@@ -119,6 +119,8 @@ const ACTIONS = {
   deleteApplication: { role: 'any', run: deleteApplication_ },
   draftRecommendation: { role: 'any', run: draftRecommendation_ },
   printApplications: { role: 'any', run: printApplications_ },
+  setApplicationStatus: { role: 'admin', run: setApplicationStatus_ },
+  setSigned: { role: 'admin', run: setSigned_ },
 
   uploadLedger: { role: 'admin', run: uploadLedger_ },
   deleteBatch: { role: 'admin', run: deleteBatch_ },
@@ -352,7 +354,7 @@ function appOut_(r) {
     id: r.ID, awardId: r.상ID, award: r.상이름, type: r.유형,
     no: r.학번, grade: Number(r.학년), cls: Number(r.반), num: Number(r.번호), name: r.성명,
     memo: r.교사메모, content: r.추천내용, teacher: r.신청교사, status: r.상태 || '신청',
-    created: r.신청일, updated: r.수정일,
+    created: r.신청일, updated: r.수정일, reason: r.반려사유 || '', signed: r.서명본 === 'Y',
   };
 }
 
@@ -399,6 +401,8 @@ function saveApplication_(req, me) {
     row.상ID = award.ID; row.상이름 = award.상이름; row.유형 = award.유형;
     row.학번 = st.학번; row.학년 = st.학년; row.반 = st.반; row.번호 = st.번호; row.성명 = st.성명;
     row.교사메모 = memo; row.추천내용 = content; row.수정일 = now_();
+    // 관리자는 다른 선생님 이름으로 신청을 넣을 수 있다
+    if (me.role === 'admin' && a.teacher !== undefined) row.신청교사 = cleanName_(a.teacher) || '관리자';
     writeTable_('신청', rows);
     return appOut_(row);
   });
@@ -412,6 +416,34 @@ function deleteApplication_(req, me) {
     canTouch_(row, me);
     writeTable_('신청', rows.filter(function (r) { return r !== row; }));
     return { ok: true };
+  });
+}
+
+/** 관리자: 여러 신청을 한꺼번에 신청/확정/반려로 바꾼다 */
+function setApplicationStatus_(req) {
+  const status = req.status;
+  if (['신청', '확정', '반려'].indexOf(status) < 0) throw new Error('상태가 잘못되었습니다.');
+  return updateApps_(req.ids, function (r) {
+    r.상태 = status;
+    r.반려사유 = status === '반려' ? String(req.reason || '').slice(0, 200) : '';
+  });
+}
+
+/** 관리자: 서명본을 받았는지 표시 */
+function setSigned_(req) {
+  return updateApps_(req.ids, function (r) { r.서명본 = req.signed ? 'Y' : ''; });
+}
+
+function updateApps_(ids, fn) {
+  const want = {};
+  (ids || []).forEach(function (id) { want[id] = true; });
+  return withLock_(function () {
+    const rows = readTable_('신청');
+    const changed = rows.filter(function (r) { return want[r.ID]; });
+    if (!changed.length) throw new Error('고를 신청이 없습니다.');
+    changed.forEach(function (r) { fn(r); r.수정일 = now_(); });
+    writeTable_('신청', rows);
+    return changed.map(appOut_);
   });
 }
 

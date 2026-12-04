@@ -107,6 +107,9 @@
     store.del('award.session');
     state.ledgers = {};
     state.templates = {};
+    resetApplyForm();
+    apply.apps = [];
+    apply.checked.clear();
     $('#who').hidden = true;
     showView('loginView');
   }
@@ -350,7 +353,10 @@
     ['dragleave', 'drop'].forEach((t) => drop.addEventListener(t, (e) => { e.preventDefault(); drop.classList.remove('over'); }));
     drop.addEventListener('drop', (e) => e.dataTransfer.files[0] && readLedger(e.dataTransfer.files[0]));
     $('#ledgerUploadBtn').addEventListener('click', uploadLedger);
+    $('#compareClose').addEventListener('click', () => { $('#compareCard').hidden = true; });
     $('#batchRows').addEventListener('click', async (e) => {
+      const cb = e.target.closest('[data-compare-batch]');
+      if (cb) { compareBatch(cb.dataset.compareBatch); return; }
       const b = e.target.closest('[data-del-batch]');
       if (!b) return;
       const batch = state.batches.find((x) => x.id === b.dataset.delBatch);
@@ -408,10 +414,59 @@
     if (res.batchId) state.print.batchId = res.batchId;
   }
 
+  async function getLedgerRows(id) {
+    if (!state.ledgers[id]) {
+      const rows = await api('getLedger', { batchId: id });
+      rows.forEach((r) => { r.학년 = Number(r.학년) || r.학년; r.반 = Number(r.반) || r.반; r.번호 = Number(r.번호) || r.번호; });
+      rows.sort((a, b) => a.학년 - b.학년 || a.반 - b.반 || a.번호 - b.번호);
+      state.ledgers[id] = rows;
+    }
+    return state.ledgers[id];
+  }
+
+  /** 수상대장(나이스)과 확정한 신청을 상별로 맞춰 본다 */
+  async function compareBatch(id) {
+    const batch = state.batches.find((b) => b.id === id);
+    const data = await run('대조하는 중…', async () => ({ ledger: await getLedgerRows(id), apps: await api('listApplications') }));
+    if (!data) return;
+    const key = (g, c, n, name) => `${Number(g)}-${Number(c)}-${Number(n)}-${String(name).trim()}`;
+    const label = (g, c, n, name) => `${g}${c}${String(n).padStart(2, '0')} ${name}`;
+    const names = [...new Set(data.ledger.map((r) => NEIS.baseAwardName(r.수상명)))];
+    const parts = names.map((name) => {
+      const ledger = data.ledger.filter((r) => NEIS.baseAwardName(r.수상명) === name);
+      const award = state.awards.find((a) => a.name === name);
+      if (!award || award.type === '대장형') {
+        return `<div class="compare-award"><h3>${esc(name)} <span class="badge gray">${award ? '대장형' : '상 목록에 없음'}</span></h3>
+          <span class="muted">신청을 받지 않는 상이라 대조하지 않습니다. 대장 ${ledger.length}명.</span></div>`;
+      }
+      const confirmed = data.apps.filter((a) => a.awardId === award.id && a.status === '확정');
+      const pending = data.apps.filter((a) => a.awardId === award.id && a.status === '신청');
+      const inLedger = new Set(ledger.map((r) => key(r.학년, r.반, r.번호, r.성명)));
+      const inApps = new Set(confirmed.map((a) => key(a.grade, a.cls, a.num, a.name)));
+      const missing = confirmed.filter((a) => !inLedger.has(key(a.grade, a.cls, a.num, a.name)));
+      const extra = ledger.filter((r) => !inApps.has(key(r.학년, r.반, r.번호, r.성명)));
+      const same = confirmed.length - missing.length;
+      const list = (items, cls, title) => (items.length
+        ? `<div class="${cls}"><b>${title} ${items.length}명</b><ul>${items.map((x) => `<li>${esc(x)}</li>`).join('')}</ul></div>` : '');
+      return `<div class="compare-award"><h3>${esc(name)}</h3>
+        <div>확정 ${confirmed.length}명 · 대장 ${ledger.length}명 · 일치 ${same}명
+          ${!missing.length && !extra.length ? '<span class="ok"> — 모두 맞습니다 ✓</span>' : ''}</div>
+        ${list(missing.map((a) => label(a.grade, a.cls, a.num, a.name) + ` (${a.teacher})`), 'miss', '확정했는데 대장에 없음 — 나이스 입력이 빠졌는지 확인')}
+        ${list(extra.map((r) => label(r.학년, r.반, r.번호, r.성명) + ` ${r.상장번호}`), 'extra', '대장에 있는데 확정 명단에 없음 — 잘못 입력됐거나 확정을 안 눌렀는지 확인')}
+        ${pending.length ? `<div class="muted small">아직 '신청' 상태로 남은 학생 ${pending.length}명은 대조에서 뺐습니다.</div>` : ''}
+      </div>`;
+    });
+    $('#compareTitle').textContent = `신청과 대조 — ${batch.name}`;
+    $('#compareResult').innerHTML = parts.join('') || '<div class="empty">대조할 상이 없습니다.</div>';
+    $('#compareCard').hidden = false;
+    $('#compareCard').scrollIntoView({ behavior: 'smooth', block: 'start' });
+  }
+
   function renderBatches() {
     $('#batchRows').innerHTML = state.batches.length
       ? state.batches.map((b) => `<tr><td>${esc(b.name)}</td><td class="num">${b.count}</td><td class="muted">${esc(b.uploaded)}</td>
-        <td><button class="btn small danger" type="button" data-del-batch="${esc(b.id)}">지우기</button></td></tr>`).join('')
+        <td class="nowrap"><button class="btn small" type="button" data-compare-batch="${esc(b.id)}">신청과 대조</button>
+        <button class="btn small danger" type="button" data-del-batch="${esc(b.id)}">지우기</button></td></tr>`).join('')
       : '<tr><td colspan="4" class="muted">아직 없습니다.</td></tr>';
   }
 
@@ -563,7 +618,7 @@
 
   /* ───────────── 추천 신청 ───────────── */
 
-  const apply = { editing: null, student: null, apps: [], filter: '', checked: new Set() };
+  const apply = { editing: null, student: null, apps: [], filter: '', status: '', unsigned: false, checked: new Set() };
   const isAdmin = () => state.session && state.session.role === 'admin';
 
   /** 신청을 받을 수 있는 상 (관리자는 신청 기간과 상관없이 추천형·실적형 모두) */
@@ -629,19 +684,36 @@
       }
     });
     $('#recPrintBtn').addEventListener('click', printRecommendations);
+    $('#appStatusFilter').addEventListener('change', (e) => { apply.status = e.target.value; apply.checked.clear(); drawApps(); });
+    $('#appUnsigned').addEventListener('change', (e) => { apply.unsigned = e.target.checked; apply.checked.clear(); drawApps(); });
+    $('#confirmBtn').addEventListener('click', () => changeStatus('확정'));
+    $('#rejectBtn').addEventListener('click', () => changeStatus('반려'));
+    $('#resetStatusBtn').addEventListener('click', () => changeStatus('신청'));
+    $('#signedBtn').addEventListener('click', () => changeSigned(true));
+    $('#unsignedBtn').addEventListener('click', () => changeSigned(false));
+    $('#excelBtn').addEventListener('click', exportExcel);
   }
 
   async function enterApply() {
     const data = await run('불러오는 중…', async () => {
-      const [students, apps] = await Promise.all([
+      const [students, apps, teachers] = await Promise.all([
         state.students ? Promise.resolve(state.students) : api('listStudents'),
         api('listApplications'),
+        isAdmin() ? api('listTeachers') : Promise.resolve(null),
       ]);
-      return { students, apps };
+      return { students, apps, teachers };
     });
     if (!data) return;
     state.students = data.students;
     apply.apps = data.apps;
+    if (data.teachers) {
+      state.teachers = data.teachers;
+      const names = [...new Set(data.teachers.map((t) => t.name))].sort((a, b) => a.localeCompare(b, 'ko'));
+      $('#applyTeacher').innerHTML = '<option value="관리자">관리자 (추천 교사 칸 비움)</option>'
+        + names.map((n) => `<option value="${esc(n)}">${esc(n)}</option>`).join('');
+    }
+    $('#applyTeacherWrap').hidden = !isAdmin();
+    $$('#applyCard ~ .card .admin-only, [data-panel=apply] .admin-only').forEach((el) => { el.hidden = !isAdmin(); });
     const awards = applyAwards();
     $('#applyClosed').hidden = awards.length > 0;
     $('#applyForm').hidden = awards.length === 0;
@@ -703,6 +775,7 @@
     $('#applyTitle').textContent = '신청하기';
     $('#applySaveBtn').textContent = '신청하기';
     $('#applyAward').disabled = false;
+    if (isAdmin()) $('#applyTeacher').value = '관리자';
   }
 
   function editApplication(app) {
@@ -716,6 +789,12 @@
     updateApplyKind();
     const s = (state.students || []).find((x) => x.no === app.no) || { no: app.no, name: app.name, dept: '' };
     chooseStudent(s);
+    if (isAdmin()) {
+      if (![...$('#applyTeacher').options].some((o) => o.value === app.teacher)) {
+        $('#applyTeacher').insertAdjacentHTML('beforeend', `<option value="${esc(app.teacher)}">${esc(app.teacher)}</option>`);
+      }
+      $('#applyTeacher').value = app.teacher;
+    }
     if (app.type === '실적형') $('#applyRecord').value = app.memo || '';
     else { $('#applyMemo').value = app.memo || ''; $('#applyContent').value = app.content || ''; }
     $('#applyTitle').textContent = `${app.name} 학생 신청 고치기`;
@@ -748,6 +827,7 @@
       id: apply.editing && apply.editing.id,
       awardId: a.id,
       studentNo: apply.student.no,
+      teacher: isAdmin() ? $('#applyTeacher').value : undefined,
       memo: a.type === '실적형' ? $('#applyRecord').value : $('#applyMemo').value,
       content: a.type === '실적형' ? '' : $('#applyContent').value,
     };
@@ -764,15 +844,19 @@
     }
   }
 
+  const ALL = '__all';
+
   function appsShown() {
-    return apply.apps.filter((a) => a.awardId === apply.filter)
-      .sort((x, y) => x.grade - y.grade || x.cls - y.cls || x.num - y.num);
+    return apply.apps.filter((a) => (apply.filter === ALL || a.awardId === apply.filter)
+      && (!apply.status || a.status === apply.status)
+      && (!apply.unsigned || (!a.signed && a.status !== '반려')))
+      .sort((x, y) => String(x.award).localeCompare(String(y.award), 'ko') || x.grade - y.grade || x.cls - y.cls || x.num - y.num);
   }
 
   function drawApps() {
     const awardIds = [...new Set(apply.apps.map((a) => a.awardId))];
-    if (!awardIds.includes(apply.filter)) apply.filter = awardIds[0] || '';
-    $('#appAwardFilter').innerHTML = awardIds.map((id) => {
+    if (!awardIds.includes(apply.filter) && !(apply.filter === ALL && isAdmin())) apply.filter = awardIds[0] || '';
+    $('#appAwardFilter').innerHTML = (isAdmin() && awardIds.length > 1 ? `<option value="${ALL}">전체 상 (${apply.apps.length}명)</option>` : '') + awardIds.map((id) => {
       const n = apply.apps.filter((a) => a.awardId === id).length;
       const name = (apply.apps.find((a) => a.awardId === id) || {}).award;
       return `<option value="${esc(id)}">${esc(name)} (${n}명)</option>`;
@@ -780,6 +864,7 @@
     $('#appAwardFilter').value = apply.filter;
     $('#appAwardFilter').closest('label').hidden = !awardIds.length;
     const rows = appsShown();
+    $('#appEmpty').textContent = apply.apps.length ? '조건에 맞는 신청이 없습니다.' : '아직 신청한 학생이 없습니다.';
     $('#appEmpty').hidden = rows.length > 0;
     $('#appTableWrap').hidden = !rows.length;
     $('#appBar').hidden = !rows.length;
@@ -789,7 +874,8 @@
         <td class="check"><input type="checkbox" data-id="${esc(a.id)}" ${apply.checked.has(a.id) ? 'checked' : ''} aria-label="${esc(a.name)} 고르기"></td>
         <td class="num">${esc(a.no)}</td><td>${esc(a.name)}</td><td>${esc(a.award)}</td>
         <td class="admin-col">${esc(a.teacher)}</td>
-        <td><span class="status ${esc(a.status)}">${esc(a.status)}</span></td>
+        <td><span class="status ${esc(a.status)}">${esc(a.status)}</span>${a.reason ? `<span class="reason">${esc(a.reason)}</span>` : ''}</td>
+        <td class="admin-col">${a.signed ? '<span class="signed" title="서명본 받음">✓ 받음</span>' : '<span class="muted">—</span>'}</td>
         <td class="muted hide-sm">${esc(a.updated)}</td>
         <td class="nowrap">${locked ? '' : `<button class="btn small" type="button" data-act="edit" data-id="${esc(a.id)}">고치기</button>
           <button class="btn small danger" type="button" data-act="delete" data-id="${esc(a.id)}">지우기</button>`}</td></tr>`;
@@ -801,13 +887,64 @@
     const rows = appsShown();
     const n = rows.filter((a) => apply.checked.has(a.id)).length;
     const award = state.awards.find((x) => x.id === apply.filter);
-    const isRec = award ? award.type === '추천형' : rows[0] && rows[0].type === '추천형';
+    const isRec = apply.filter !== ALL && (award ? award.type === '추천형' : rows[0] && rows[0].type === '추천형');
     $('#appCheckAll').checked = rows.length > 0 && rows.every((a) => apply.checked.has(a.id));
     $('#recPrintBtn').hidden = !isRec;
-    $('#appCount').textContent = isRec
-      ? (n ? `${n}명 골랐습니다` : '추천서를 뽑을 학생을 고르세요')
-      : '실적형 상은 추천서가 없습니다.';
+    $('#appCount').textContent = n ? `${n}명 골랐습니다`
+      : isAdmin() ? '학생을 골라 확정·반려하거나 추천서를 뽑으세요'
+        : isRec ? '추천서를 뽑을 학생을 고르세요' : '실적형 상은 추천서가 없습니다.';
     $('#recPrintBtn').disabled = !n;
+    ['confirmBtn', 'rejectBtn', 'resetStatusBtn', 'signedBtn', 'unsignedBtn'].forEach((id) => { $('#' + id).disabled = !n; });
+  }
+
+  function checkedIds() {
+    return appsShown().filter((a) => apply.checked.has(a.id)).map((a) => a.id);
+  }
+
+  function mergeApps(changed) {
+    changed.forEach((c) => {
+      const i = apply.apps.findIndex((a) => a.id === c.id);
+      if (i >= 0) apply.apps[i] = c;
+    });
+    apply.checked.clear();
+    drawApps();
+  }
+
+  async function changeStatus(status) {
+    const ids = checkedIds();
+    if (!ids.length) return;
+    let reason = '';
+    if (status === '반려') {
+      reason = prompt(`${ids.length}명을 반려합니다. 선생님께 보일 사유를 적어 주세요. (비워도 됩니다)`, '');
+      if (reason === null) return;
+    } else if (!confirm(`${ids.length}명을 '${status}'(으)로 바꿀까요?`)) return;
+    const changed = await run('바꾸는 중…', () => api('setApplicationStatus', { ids, status, reason }));
+    if (changed) { mergeApps(changed); toast(`${changed.length}명을 ${status}(으)로 바꿨습니다.`); }
+  }
+
+  async function changeSigned(signed) {
+    const ids = checkedIds();
+    if (!ids.length) return;
+    const changed = await run('저장하는 중…', () => api('setSigned', { ids, signed }));
+    if (changed) { mergeApps(changed); toast(signed ? `${changed.length}명 서명본 받음으로 표시했습니다.` : '서명본 표시를 지웠습니다.'); }
+  }
+
+  function exportExcel() {
+    const rows = appsShown();
+    if (!rows.length) { toast('내려받을 신청이 없습니다.', true); return; }
+    const data = rows.map((a) => ({
+      학년: a.grade, 반: a.cls, 번호: a.num, 성명: a.name, 학번: a.no, 수상명: a.award, 유형: a.type,
+      신청교사: a.teacher, 상태: a.status, 반려사유: a.reason, 서명본: a.signed ? '받음' : '',
+      '추천 내용 / 실적': a.type === '실적형' ? a.memo : a.content, 신청일: a.created, 고친날: a.updated,
+    }));
+    const ws = XLSX.utils.json_to_sheet(data);
+    ws['!cols'] = [4, 4, 4, 8, 6, 22, 6, 8, 6, 16, 6, 60, 16, 16].map((w) => ({ wch: w }));
+    const wb = XLSX.utils.book_new();
+    XLSX.utils.book_append_sheet(wb, ws, '신청');
+    const awardName = apply.filter === ALL ? '전체' : (rows[0] && rows[0].award) || '';
+    const d = new Date();
+    const stamp = `${d.getFullYear()}${String(d.getMonth() + 1).padStart(2, '0')}${String(d.getDate()).padStart(2, '0')}`;
+    XLSX.writeFile(wb, `수상신청_${awardName}${apply.status ? '_' + apply.status : ''}_${stamp}.xlsx`);
   }
 
   async function printRecommendations() {

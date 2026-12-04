@@ -111,6 +111,9 @@
                 <div class="student-chosen" id="studentChosen" hidden></div>
               </div>
             </div>
+            <label id="applyTeacherWrap" hidden>추천 교사 <small class="muted">— 관리자가 대신 넣을 때 추천서에 찍힐 이름</small>
+              <select id="applyTeacher"></select>
+            </label>
             <p class="muted small" id="awardPurpose"></p>
 
             <div data-kind="추천형">
@@ -145,21 +148,37 @@
         <div class="card">
           <div class="card-head">
             <h2 id="appListTitle">내 신청 목록</h2>
-            <label class="field inline">상 <select id="appAwardFilter"></select></label>
+            <div class="filters">
+              <label class="field inline">상 <select id="appAwardFilter"></select></label>
+              <label class="field inline">상태 <select id="appStatusFilter">
+                <option value="">전체</option><option>신청</option><option>확정</option><option>반려</option>
+              </select></label>
+              <label class="check-label inline admin-only" hidden><input type="checkbox" id="appUnsigned"> 서명본 안 낸 것만</label>
+            </div>
           </div>
           <div class="empty" id="appEmpty" hidden>아직 신청한 학생이 없습니다.</div>
           <div class="table-wrap" id="appTableWrap" hidden>
             <table class="grid">
               <thead><tr>
                 <th class="check"><input type="checkbox" id="appCheckAll" aria-label="모두 고르기"></th>
-                <th>학번</th><th>성명</th><th>상</th><th class="admin-col">신청 교사</th><th>상태</th><th class="hide-sm">고친 날</th><th></th>
+                <th>학번</th><th>성명</th><th>상</th><th class="admin-col">신청 교사</th><th>상태</th><th class="admin-col">서명본</th><th class="hide-sm">고친 날</th><th></th>
               </tr></thead>
               <tbody id="appRows"></tbody>
             </table>
           </div>
           <div class="actionbar" id="appBar" hidden>
             <span id="appCount"></span>
-            <button class="btn primary" id="recPrintBtn" type="button">추천서 내려받기 (hwpx)</button>
+            <div class="bar-buttons">
+              <span class="admin-only" hidden>
+                <button class="btn small" id="confirmBtn" type="button">확정</button>
+                <button class="btn small danger" id="rejectBtn" type="button">반려</button>
+                <button class="btn small" id="resetStatusBtn" type="button">신청으로 되돌리기</button>
+                <button class="btn small" id="signedBtn" type="button">서명본 받음</button>
+                <button class="btn small ghost" id="unsignedBtn" type="button">서명본 취소</button>
+                <button class="btn small" id="excelBtn" type="button">엑셀</button>
+              </span>
+              <button class="btn primary" id="recPrintBtn" type="button">추천서 내려받기 (hwpx)</button>
+            </div>
           </div>
           <p class="hint">추천서를 한글에서 열어 인쇄한 뒤 서명해 수상 담당자에게 내 주세요.</p>
         </div>
@@ -180,6 +199,10 @@
             <label class="field">회차 이름<input id="batchName"></label>
             <button class="btn primary" id="ledgerUploadBtn" type="button">올리기</button>
           </div>
+        </div>
+        <div class="card" id="compareCard" hidden>
+          <div class="card-head"><h2 id="compareTitle">신청과 대조</h2><button class="btn small ghost" id="compareClose" type="button">닫기</button></div>
+          <div id="compareResult"></div>
         </div>
         <div class="card">
           <h2>올린 회차</h2>
