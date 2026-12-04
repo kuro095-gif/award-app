@@ -277,6 +277,16 @@
     $('#checkAll').checked = rows.length > 0 && rows.every((r) => state.print.selected.has(r.상장번호));
   }
 
+  /** 양식에 {{칸}}이 없으면 출력하지 않고 알려 준다 */
+  async function checkFields(tpl, award, kind) {
+    const fields = await HWPX.listFields(tpl);
+    if (!fields.length) {
+      const what = kind === 'cert' ? '상장' : '추천서';
+      throw new Error(`'${award.name}' ${what} 양식에 {{칸}} 표시가 없어 내용을 채울 수 없습니다. `
+        + (isAdmin() ? `[상 관리]에서 ${what} 양식을 {{칸}}을 넣은 파일로 바꿔 주세요.` : '수상 담당자에게 알려 주세요.'));
+    }
+  }
+
   async function loadTemplate(award, kind) {
     const key = `${award.id}:${kind}:${award.updated}`;
     if (!state.templates[key]) {
@@ -295,6 +305,7 @@
     }
     await run(`상장 ${rows.length}장을 만드는 중…`, async () => {
       const tpl = await loadTemplate(award, 'cert');
+      await checkFields(tpl, award, 'cert');
       const blob = await HWPX.build(tpl, rows.map(NEIS.certificateValues));
       const p = state.print;
       const scope = p.cls ? `${p.grade}-${p.cls}` : p.grade ? `${p.grade}학년` : '';
@@ -808,6 +819,7 @@
     }
     await run(`추천서 ${ids.length}장을 만드는 중…`, async () => {
       const [tpl, rows] = await Promise.all([loadTemplate(award, 'rec'), api('printApplications', { ids })]);
+      await checkFields(tpl, award, 'rec');
       rows.sort((x, y) => x.grade - y.grade || x.cls - y.cls || x.num - y.num);
       const today = NEIS.todayText();
       const records = rows.map((r) => ({
