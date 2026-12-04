@@ -3,6 +3,8 @@
   'use strict';
 
   const CFG = window.APP_CONFIG || {};
+  CFG.API_URL = String(CFG.API_URL || '').trim();
+  const API_OK = /^https:\/\/script\.google\.com\/(a\/macros\/[^/]+|macros)\/s\/[\w-]+\/exec$/.test(CFG.API_URL);
   const $ = (s, r = document) => r.querySelector(s);
   const $$ = (s, r = document) => Array.from(r.querySelectorAll(s));
   const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -37,7 +39,7 @@
       throw new Error('서버에 연결하지 못했습니다. 인터넷 연결을 확인해 주세요.');
     }
     let data;
-    try { data = await res.json(); } catch (e) { throw new Error('서버 응답을 읽지 못했습니다.'); }
+    try { data = await res.json(); } catch (e) { throw new Error('서버 응답을 읽지 못했습니다. Apps Script 배포의 액세스 권한이 \'모든 사용자\'인지, 코드를 붙여 넣은 뒤 새 버전으로 배포했는지 확인해 주세요.'); }
     if (!data.ok) {
       if (/로그인/.test(data.error || '') && action !== 'login') logout();
       throw new Error(data.error || '알 수 없는 오류');
@@ -597,7 +599,14 @@
     initLedger();
     initAwards();
     initTeachers();
-    if (!CFG.API_URL) { showView('setupView'); return; }
+    if (!API_OK) {
+      if (CFG.API_URL) {
+        $('#setupMsg').innerHTML = `지금 들어 있는 주소 <code>${esc(CFG.API_URL)}</code>는 서버 주소가 아닙니다.<br>`
+          + 'Apps Script에서 <b>배포 → 배포 관리</b>에 있는 <b>웹 앱 URL</b>(<code>https://script.google.com/macros/s/…/exec</code>)을 <code>docs/config.js</code>의 API_URL에 넣어 주세요.';
+      }
+      showView('setupView');
+      return;
+    }
     if (state.session && state.session.token) enter().catch(() => logout());
     else showView('loginView');
   }
