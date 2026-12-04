@@ -527,7 +527,7 @@
       return;
     }
     $('#awardList').innerHTML = state.awards.map((a) => `<div class="award${a.active ? '' : ' off'}">
-      <div><span class="award-name">${esc(a.name)}</span><span class="badge">${esc(a.type)}</span>${a.open ? '<span class="badge open">신청 받는 중</span>' : ''}${a.active ? '' : '<span class="badge gray">사용 안 함</span>'}
+      <div><span class="award-name">${esc(a.name)}</span><span class="badge">${esc(a.type)}</span>${a.open ? '<span class="badge open">신청 받는 중</span>' : a.type !== '대장형' ? '<span class="badge gray">신청 꺼짐</span>' : ''}${a.active ? '' : '<span class="badge gray">사용 안 함</span>'}
         ${a.purpose ? `<div class="muted small">${esc(a.purpose)}</div>` : ''}</div>
       <div class="award-actions">
         <button class="btn small" type="button" data-act="edit" data-id="${esc(a.id)}">고치기</button>
@@ -638,7 +638,7 @@
       ? '신청을 받을 상(추천형·실적형)이 없습니다. [상 관리]에서 상을 추가해 주세요.'
       : '지금 신청을 받는 상이 없습니다. 신청 기간에 다시 들어와 주세요.';
     const cur = $('#applyAward').value;
-    $('#applyAward').innerHTML = awards.map((a) => `<option value="${esc(a.id)}">${esc(a.name)} (${esc(a.type)})${a.open ? '' : ' — 신청 마감'}</option>`).join('');
+    $('#applyAward').innerHTML = awards.map((a) => `<option value="${esc(a.id)}">${esc(a.name)} (${esc(a.type)})${a.open ? '' : ' — 신청 받기 꺼짐 (관리자만 입력)'}</option>`).join('');
     if (awards.some((a) => a.id === cur)) $('#applyAward').value = cur;
     if (!state.students.length) {
       $('#applyError').textContent = '명렬표가 아직 없습니다. 관리자가 [학생 명렬표]를 올려야 학생을 찾을 수 있습니다.';
@@ -698,7 +698,7 @@
     resetApplyForm();
     apply.editing = app;
     if (![...$('#applyAward').options].some((o) => o.value === app.awardId)) {
-      $('#applyAward').insertAdjacentHTML('beforeend', `<option value="${esc(app.awardId)}">${esc(app.award)} — 신청 마감</option>`);
+      $('#applyAward').insertAdjacentHTML('beforeend', `<option value="${esc(app.awardId)}">${esc(app.award)} — 신청 받기 꺼짐</option>`);
     }
     $('#applyAward').value = app.awardId;
     $('#applyAward').disabled = true;
