@@ -75,6 +75,11 @@
     return d ? `${d.y}년 ${pad2(d.m)}월 ${pad2(d.d)}일` : String(s || '');
   }
 
+  /** 오늘 날짜 → "2026년 12월  4일" (추천서 {{작성일}}: 출력하는 날) */
+  function todayText(now = new Date()) {
+    return `${now.getFullYear()}년 ${pad2(now.getMonth() + 1)}월 ${pad2(now.getDate())}일`;
+  }
+
   /** 수상일자로 학년도·학기 추정: 3~8월 1학기, 9~12월 2학기, 1~2월은 전 학년도 2학기 */
   function schoolTerm(s) {
     const d = parseDate(s);
@@ -109,5 +114,5 @@
 
   const CERT_FIELDS = ['상장번호', '수상명', '등급', '학년', '반', '번호', '학번', '성명', '수상일자', '학년도', '학기'];
 
-  global.NEIS = { parseLedger, baseAwardName, formatAwardDate, schoolTerm, certificateValues, studentNo, CERT_FIELDS };
+  global.NEIS = { todayText, parseLedger, baseAwardName, formatAwardDate, schoolTerm, certificateValues, studentNo, CERT_FIELDS };
 })(window);
