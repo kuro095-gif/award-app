@@ -60,6 +60,19 @@ function setup() {
   Logger.log('준비 완료. 데이터: ' + ss.getUrl());
 }
 
+/**
+ * 편집기에서 한 번 실행: 외부 접속 권한을 허용하고 Claude API 키가 동작하는지 확인한다.
+ * 실행 로그에 초안이 나오면 성공.
+ */
+function testClaude() {
+  const awards = readTable_('상');
+  const award = awards.filter(function (a) { return a.유형 === '추천형'; })[0] || awards[0];
+  if (!award) throw new Error('상 관리에서 상을 하나 이상 추가한 뒤 실행해 주세요.');
+  const res = draftRecommendation_({ awardId: award.ID, memo: '1학기 개근, 학급 환경부장으로 매일 분리수거 정리' }, { role: 'admin', name: '시험' });
+  CacheService.getScriptCache().remove('draft:시험');
+  Logger.log('성공! Claude 초안:\n' + res.text);
+}
+
 /* ───────────── 요청 처리 ───────────── */
 
 function doGet() {
