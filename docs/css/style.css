@@ -218,3 +218,5 @@ dialog form { padding: 22px; }
   .award { grid-template-columns: 1fr; }
 }
 .nowrap { white-space: nowrap; }
+.draft-row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.draft-row select { width: auto; margin: 0; }

@@ -719,7 +719,7 @@
     if (!memo) { $('#applyError').textContent = '먼저 학생에 대해 아는 사실을 메모에 적어 주세요.'; return; }
     if ($('#applyContent').value.trim() && !confirm('지금 추천 내용을 Claude 초안으로 바꿀까요?')) return;
     try {
-      const res = await busy('Claude가 초안을 쓰는 중… (10~30초)', () => api('draftRecommendation', { awardId: a.id, memo }));
+      const res = await busy('Claude가 초안을 쓰는 중… (10~30초)', () => api('draftRecommendation', { awardId: a.id, memo, style: $('#draftStyle').value }));
       $('#applyContent').value = res.text;
       $('#applyContent').focus();
       toast('초안을 넣었습니다. 사실과 다른 곳이 없는지 꼭 읽고 고쳐 주세요.');

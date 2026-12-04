@@ -118,7 +118,13 @@
                 <textarea id="applyMemo" rows="4" placeholder="예) 1학기 개근, 학급 환경부장으로 매일 분리수거 정리, 수학 멘토링으로 친구 3명 지도, 진로(간호사) 목표가 뚜렷함"></textarea>
               </label>
               <p class="muted small">학생 이름·학번·생년월일은 Claude에게 보내지 않습니다. 메모에도 이름 대신 "학생"이라고 적어 주세요.</p>
-              <button class="btn" id="draftBtn" type="button">✦ Claude로 초안 쓰기</button>
+              <div class="draft-row">
+                <button class="btn" id="draftBtn" type="button">✦ Claude로 초안 쓰기</button>
+                <select id="draftStyle" aria-label="초안 방식">
+                  <option value="rich">풍성하게 — 메모 속 태도·의미를 풀어 4~5줄</option>
+                  <option value="strict">메모 사실만 — 짧고 담백하게</option>
+                </select>
+              </div>
               <label class="mt">추천 내용 <small class="muted">— 추천서에 그대로 인쇄됩니다. 한 줄이 한 항목입니다.</small>
                 <textarea id="applyContent" rows="7" placeholder="1. 위 학생은 …함.&#10;2. …임."></textarea>
               </label>
