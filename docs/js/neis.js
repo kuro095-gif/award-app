@@ -104,6 +104,12 @@
     return String(name || '').split('(')[0].trim();
   }
 
+  /** 수상명 괄호 안: "교과우수상(공통수학2)" → "공통수학2" */
+  function awardDetail(name) {
+    const m = String(name || '').match(/\(([^)]*)\)/);
+    return m ? m[1].trim() : '';
+  }
+
   function parseDate(s) {
     const m = String(s || '').match(/(\d{4})\D+(\d{1,2})\D+(\d{1,2})/);
     return m ? { y: +m[1], m: +m[2], d: +m[3] } : null;
@@ -136,6 +142,7 @@
     return {
       상장번호: row.상장번호,
       수상명: row.수상명,
+      과목: awardDetail(row.수상명),
       등급: row.등급,
       학년: row.학년,
       반: row.반,
@@ -154,7 +161,7 @@
     return `${row.학년}${row.반}${String(row.번호).padStart(2, '0')}`;
   }
 
-  const CERT_FIELDS = ['상장번호', '수상명', '등급', '학년', '반', '번호', '학번', '성명', '수상일자', '학년도', '학기'];
+  const CERT_FIELDS = ['상장번호', '수상명', '과목', '등급', '학년', '반', '번호', '학번', '성명', '수상일자', '학년도', '학기'];
 
   global.NEIS = { todayText, parseLedger, parseRoster, baseAwardName, formatAwardDate, schoolTerm, certificateValues, studentNo, CERT_FIELDS };
 })(window);
