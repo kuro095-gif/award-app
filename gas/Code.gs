@@ -14,7 +14,7 @@ const LOCK_SECONDS = 600;
 
 const SHEETS = {
   교사: ['ID', '이름', '확인값', '메모', '등록일'],
-  상: ['ID', '상이름', '유형', '취지', '상장양식ID', '상장양식이름', '추천서양식ID', '추천서양식이름', '사용', '순서', '수정일', '신청중'],
+  상: ['ID', '상이름', '유형', '취지', '상장양식ID', '상장양식이름', '추천서양식ID', '추천서양식이름', '사용', '순서', '수정일', '신청중', '수상일자'],
   신청: ['ID', '상ID', '상이름', '유형', '학번', '학년', '반', '번호', '성명', '교사메모', '추천내용', '신청교사', '상태', '신청일', '수정일', '반려사유', '서명본'],
   회차: ['ID', '이름', '올린날', '건수', '올린사람'],
   학생: ['학번', '학년', '반', '번호', '성명', '학과', '생년월일', '올린날'],
@@ -242,6 +242,9 @@ function writeTable_(name, rows) {
   const sh = sheet_(name);
   const head = SHEETS[name];
   const old = sh.getLastRow() - 1;
+  // 나중에 늘어난 칸이 있으면 1행 제목도 맞춘다
+  const title = sh.getRange(1, 1, 1, head.length);
+  if (title.getValues()[0].join('|') !== head.join('|')) title.setValues([head]).setFontWeight('bold');
   if (old > 0) sh.getRange(2, 1, old, head.length).clearContent();
   if (rows.length) sh.getRange(2, 1, rows.length, head.length).setNumberFormat('@').setValues(rows.map(function (o) {
     return head.map(function (h) { return o[h] === undefined ? '' : o[h]; });
@@ -284,6 +287,7 @@ function listAwards_() {
       certFile: a.상장양식ID ? a.상장양식이름 : '', recFile: a.추천서양식ID ? a.추천서양식이름 : '',
       active: a.사용 !== 'N', order: Number(a.순서) || 0, updated: a.수정일,
       open: a.신청중 === 'Y' && a.유형 !== '대장형',
+      awardDate: a.수상일자 || '',
     };
   }).sort(function (x, y) { return x.order - y.order || String(x.name).localeCompare(String(y.name)); });
 }
@@ -588,10 +592,20 @@ function saveAward_(req) {
     row.사용 = a.active === false ? 'N' : 'Y';
     row.순서 = Number(a.order) || 0;
     if (a.open !== undefined) row.신청중 = a.open && a.type !== '대장형' ? 'Y' : 'N';
+    if (a.awardDate !== undefined) row.수상일자 = cleanDate_(a.awardDate);
     row.수정일 = now_();
     writeTable_('상', rows);
     return listAwards_();
   });
+}
+
+/** "2026-12-24" → "2026.12.24." (비우면 빈 값) */
+function cleanDate_(s) {
+  s = String(s || '').trim();
+  if (!s) return '';
+  const m = s.match(/^(\d{4})\D+(\d{1,2})\D+(\d{1,2})/);
+  if (!m) throw new Error('수상일자를 2026-12-24처럼 넣어 주세요.');
+  return m[1] + '.' + ('0' + m[2]).slice(-2) + '.' + ('0' + m[3]).slice(-2) + '.';
 }
 
 function deleteAward_(req) {

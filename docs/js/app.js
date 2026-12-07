@@ -299,6 +299,17 @@
     return state.templates[key];
   }
 
+  /** "2026.12.24." → "2026-12-24" (날짜 칸용) */
+  function isoDate(s) {
+    const m = String(s || '').match(/(\d{4})\D+(\d{1,2})\D+(\d{1,2})/);
+    return m ? `${m[1]}-${m[2].padStart(2, '0')}-${m[3].padStart(2, '0')}` : '';
+  }
+
+  /** 상에 수상일자를 정해 두었으면 대장 날짜 대신 그 날짜 */
+  function withAwardDate(award) {
+    return (row) => (award.awardDate ? { ...row, 수상일자: award.awardDate } : row);
+  }
+
   async function printCertificates() {
     const rows = selectedRows();
     const award = awardByName(state.print.award);
@@ -309,7 +320,7 @@
     await run(`상장 ${rows.length}장을 만드는 중…`, async () => {
       const tpl = await loadTemplate(award, 'cert');
       await checkFields(tpl, award, 'cert');
-      const blob = await HWPX.build(tpl, rows.map(NEIS.certificateValues));
+      const blob = await HWPX.build(tpl, rows.map(withAwardDate(award)).map(NEIS.certificateValues));
       const p = state.print;
       const scope = p.cls ? `${p.grade}-${p.cls}` : p.grade ? `${p.grade}학년` : '';
       download(blob, `상장_${award.name}${scope ? '_' + scope : ''}_${rows.length}명.hwpx`);
@@ -485,6 +496,7 @@
         id: editingAward && editingAward.id,
         name: f.elements.name.value.trim(), type: f.type.value, purpose: f.purpose.value.trim(),
         order: Number(f.order.value) || 0, active: f.active.checked, open: f.elements.open.checked,
+        awardDate: f.awardDate.value,
       };
       try {
         state.awards = await busy('저장하는 중…', () => api('saveAward', { award }));
@@ -532,7 +544,7 @@
       try {
         const bytes = new Uint8Array(await file.arrayBuffer());
         const fields = await HWPX.listFields(bytes);
-        const known = templateTarget.kind === 'cert' ? NEIS.CERT_FIELDS : ['학번', '성명', '생년월일', '추천내용', '작성일', '추천교사', '학년', '반', '번호', '수상명'];
+        const known = templateTarget.kind === 'cert' ? NEIS.CERT_FIELDS : ['학번', '성명', '생년월일', '추천내용', '작성일', '추천교사', '학년', '반', '번호', '수상명', '수상일자'];
         const unknown = fields.filter((f) => !known.includes(f));
         if (!fields.length) {
           alert(`'${file.name}'에서 {{칸}}을 하나도 찾지 못해 올리지 않았습니다.\n\n`
@@ -570,6 +582,7 @@
       f.order.value = award.order || 0;
       f.active.checked = award.active;
       f.elements.open.checked = !!award.open;
+      f.awardDate.value = isoDate(award.awardDate);
     } else {
       f.order.value = (state.awards.reduce((m, a) => Math.max(m, a.order || 0), 0) + 1);
     }
@@ -594,6 +607,7 @@
     }
     $('#awardList').innerHTML = state.awards.map((a) => `<div class="award${a.active ? '' : ' off'}">
       <div><span class="award-name">${esc(a.name)}</span><span class="badge">${esc(a.type)}</span>${a.open ? '<span class="badge open">신청 받는 중</span>' : a.type !== '대장형' ? '<span class="badge gray">신청 꺼짐</span>' : ''}${a.active ? '' : '<span class="badge gray">사용 안 함</span>'}
+        ${a.awardDate ? `<div class="muted small">수상일자 ${esc(a.awardDate)}</div>` : ''}
         ${a.purpose ? `<div class="muted small">${esc(a.purpose)}</div>` : ''}</div>
       <div class="award-actions">
         <button class="btn small" type="button" data-act="edit" data-id="${esc(a.id)}">고치기</button>
@@ -612,7 +626,7 @@
         { 학년: 1, 반: 2, 번호: 3, 성명: '홍길동', 수상명: award.name, 상장번호: '제0000-0001호', 수상일자: '2026.07.16.' },
         { 학년: 3, 반: 9, 번호: 17, 성명: '김견본', 수상명: award.name + '(긴 과목 이름 예시, 둘째 과목, 셋째 과목)', 상장번호: '제0000-0002호', 수상일자: '2026.12.24.' },
       ];
-      download(await HWPX.build(tpl, sample.map(NEIS.certificateValues)), `견본_${award.name}.hwpx`);
+      download(await HWPX.build(tpl, sample.map(withAwardDate(award)).map(NEIS.certificateValues)), `견본_${award.name}.hwpx`);
     });
   }
 
@@ -962,6 +976,7 @@
       const records = rows.map((r) => ({
         수상명: r.award, 학번: r.no, 학년: r.grade, 반: r.cls, 번호: r.num, 성명: r.name,
         생년월일: r.birth, 추천내용: r.content, 작성일: today, 추천교사: r.teacher === '관리자' ? '' : r.teacher,
+        수상일자: award.awardDate ? NEIS.formatAwardDate(award.awardDate) : '',
       }));
       const blob = await HWPX.build(tpl, records);
       download(blob, `추천서_${award.name}_${records.length === 1 ? records[0].성명 : records.length + '명'}.hwpx`);
